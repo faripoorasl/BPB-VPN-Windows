@@ -1098,6 +1098,21 @@ const torBridges = {
   'custom': 'Custom bridges',
 };
 
+/// The zones the location-trace mask can report (Windows registry zone key names); the
+/// masked zone should sit where the exit IP lives, since services compare the two.
+const privacyTimezones = {
+  'UTC': 'UTC',
+  'Pacific Standard Time': 'US West (Los Angeles)',
+  'Mountain Standard Time': 'US Mountain (Denver)',
+  'Central Standard Time': 'US Central (Chicago)',
+  'Eastern Standard Time': 'US East (New York)',
+  'GMT Standard Time': 'UK (London)',
+  'W. Europe Standard Time': 'West Europe (Amsterdam, Berlin)',
+  'Central Europe Standard Time': 'Central Europe (Warsaw, Prague)',
+  'Swiss Standard Time': 'Switzerland (Zurich)',
+  'Turkey Standard Time': 'Türkiye (Istanbul)',
+};
+
 /// Exit regions offered for Psiphon and Tor (Psiphon's egress regions), by ISO code.
 const exitRegions = {
   'AT': 'Austria',
@@ -1213,6 +1228,17 @@ class DeviceSettings {
   /// The setup wizard was finished (whatever it skipped).
   final bool setupDone;
 
+  /// The location-trace mask, applied while connected in VPN mode (bpbcore privacy.go):
+  /// the reported Windows time zone switches to [privacyTimezoneZone] and Windows
+  /// Location Services are turned off, both restored on disconnect.
+  final bool privacyTimezone;
+
+  /// The zone the system reports while masked (a registry zone key name).
+  final String privacyTimezoneZone;
+
+  /// Windows Location Services off while connected.
+  final bool privacyLocation;
+
   const DeviceSettings({
     this.appMode = AppMode.vpn,
     this.logLevel = 'warning',
@@ -1237,6 +1263,9 @@ class DeviceSettings {
     this.themeMode = 'system',
     this.deployment = '',
     this.setupDone = false,
+    this.privacyTimezone = false,
+    this.privacyTimezoneZone = 'UTC',
+    this.privacyLocation = false,
   });
 
   static DeviceSettings fromJson(Map<String, dynamic> j) {
@@ -1246,6 +1275,7 @@ class DeviceSettings {
     final connection = _map(j['connection']);
     final exit = _map(j['exit']);
     final theme = _map(j['theme']);
+    final privacy = _map(j['privacy']);
     final region = _str(exit['region'], d.exitRegion);
     final bridge = _str(connection['torBridge'], d.torBridge);
     // Older connection types that had a separate Fragment or WARP Pro mode.
@@ -1300,6 +1330,13 @@ class DeviceSettings {
       themeMode: _str(theme['mode'], d.themeMode),
       deployment: _str(j['deployment'], d.deployment),
       setupDone: _bool(j['setupDone'], d.setupDone),
+      privacyTimezone: _bool(privacy['timezone'], d.privacyTimezone),
+      privacyTimezoneZone: privacyTimezones.containsKey(
+        privacy['timezoneZone'],
+      )
+          ? privacy['timezoneZone'] as String
+          : d.privacyTimezoneZone,
+      privacyLocation: _bool(privacy['location'], d.privacyLocation),
     );
   }
 
@@ -1332,6 +1369,11 @@ class DeviceSettings {
     'theme': {'color': themeColor, 'mode': themeMode},
     'deployment': deployment,
     'setupDone': setupDone,
+    'privacy': {
+      'timezone': privacyTimezone,
+      'timezoneZone': privacyTimezoneZone,
+      'location': privacyLocation,
+    },
   };
 
   Map<String, dynamic> toSparseJson() => {

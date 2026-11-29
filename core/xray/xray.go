@@ -49,6 +49,9 @@ type MyIp struct {
 	IP          string `json:"ip"`
 	CountryCode string `json:"country_code"`
 	ISP         string `json:"organization_name,omitempty"`
+	Country     string `json:"country,omitempty"`
+	City        string `json:"city,omitempty"`
+	Timezone    string `json:"timezone,omitempty"`
 }
 
 func NewScannerBridge() *ScannerBridge { return &ScannerBridge{} }

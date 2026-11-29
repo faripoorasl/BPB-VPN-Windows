@@ -48,6 +48,8 @@ type startOptions struct {
 	SSHConfig        *string  `json:"sshConfig"`
 	BrowserDialer    bool     `json:"browserDialer"`
 	VerifyConnection bool     `json:"verifyConnection"`
+	// The location-trace mask (privacy.go): a privacyOptions JSON, VPN mode only.
+	Privacy *string `json:"privacy"`
 }
 
 // stateEvent is one bpb/state event, the app's VpnStateEvent.
@@ -80,6 +82,7 @@ type Service struct {
 	traffic   TrafficMeter
 	stopReq   bool
 	lastState stateEvent
+	privacy   privacyMask
 }
 
 func newService(dir, binDir string) *Service {
@@ -282,7 +285,7 @@ func (s *Service) handle(method string, params json.RawMessage) (any, string) {
 		}
 		return nil, ""
 	case "appInfo":
-		return map[string]any{"version": appVersion(), "abis": []string{"x64"}}, ""
+		return map[string]any{"version": appVersion(), "abis": []string{"windows-x64"}}, ""
 	case "measureDelay":
 		var p struct {
 			URL string `json:"url"`
@@ -312,7 +315,8 @@ func (s *Service) handle(method string, params json.RawMessage) (any, string) {
 			return nil, err.Error()
 		}
 		return map[string]any{"ip": ip.IP, "country_code": ip.CountryCode,
-			"organization_name": ip.ISP}, ""
+			"organization_name": ip.ISP, "country": ip.Country,
+			"city": ip.City, "timezone": ip.Timezone}, ""
 	case "sshHostKey":
 		return s.core.SSHHostKey(), ""
 	case "trafficStats":
@@ -429,6 +433,8 @@ func (s *Service) handle(method string, params json.RawMessage) (any, string) {
 			return nil, errText
 		}
 		return map[string]any{"text": text}, ""
+	case "privacyStatus":
+		return s.privacy.status(), ""
 	default:
 		return nil, "unknown method: " + method
 	}
@@ -542,6 +548,12 @@ func (s *Service) startSync(opts *startOptions) string {
 	// (wintun); on Android the VPN service's fd is passed instead.
 	if err := s.core.Start(config, 0); err != nil {
 		return coreStartMessage(err)
+	}
+
+	// The location-trace mask goes on as the tunnel goes up (before any exit), and comes
+	// off in stopSync. VPN mode only: the masks need the elevated service.
+	if !opts.ProxyOnly {
+		s.privacy.apply(opts, s.dir)
 	}
 
 	// The exit (Psiphon / Tor) starts once Xray is up, since it reaches its servers through
@@ -710,6 +722,7 @@ func (s *Service) stopSync() {
 	stopBrowserDialer()
 	_ = s.core.Stop()
 	clearSystemProxy()
+	s.privacy.restore()
 	s.mu.Lock()
 	s.traffic.reset()
 	s.mu.Unlock()

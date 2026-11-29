@@ -87,6 +87,7 @@ class VpnChannel {
     String? sshConfig,
     bool browserDialer = false,
     bool verifyConnection = false,
+    Map<String, dynamic>? privacy,
   }) async {
     if (_isWindows) {
       return WindowsVpnChannel.start(
@@ -106,6 +107,7 @@ class VpnChannel {
         sshConfig: sshConfig,
         browserDialer: browserDialer,
         verifyConnection: verifyConnection,
+        privacy: privacy,
       );
     }
     return _methods.invokeMethod('start', {
@@ -131,6 +133,7 @@ class VpnChannel {
       // Worker's Browser Dialer: Xray's WebSockets are opened by a WebView (see BrowserDialer.kt).
       'browserDialer': browserDialer,
       'verifyConnection': verifyConnection,
+      if (privacy != null) 'privacy': jsonEncode(privacy),
     });
   }
 
@@ -330,6 +333,24 @@ class VpnChannel {
     final ip = geo['ip'] as String;
     final isp = geo['organization_name'];
     return (ip: '$flag $ip', isp: isp);
+  }
+
+  /// Get My IP with the full geo fields (country, city, timezone) for the privacy checks.
+  /// On Android the same geo endpoints answer; the map carries what the service gave us.
+  static Future<Map<String, String>> getMyIpGeo(String url) async {
+    if (_isWindows) return WindowsVpnChannel.getMyIpGeo(url);
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return {};
+    final geo = await _methods.invokeMapMethod<String, String>('getMyIp', {
+      'url': url,
+    });
+    return geo ?? {};
+  }
+
+  /// The system's location-trace state: the zone Windows reports, whether the mask is on
+  /// and the Location Services state (windows/windows_vpn.dart, bpbcore privacyStatus).
+  static Future<Map<String, dynamic>?> privacyStatus() async {
+    if (_isWindows) return WindowsVpnChannel.privacyStatus();
+    return null; // Android masks at the VpnService layer; nothing to report here
   }
 
   /// The SSH exit's server key (SHA256:…), pinned or learned on its first connection; "" if none.

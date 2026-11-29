@@ -24,6 +24,7 @@ import 'license_page.dart';
 import 'noises_page.dart';
 import 'per_app_page.dart';
 import 'prefs.dart';
+import 'privacy_check_page.dart';
 import 'routing_page.dart';
 import 'tor_bridges_page.dart';
 import 'ssh_settings_page.dart';
@@ -666,6 +667,46 @@ class SettingsPage extends StatelessWidget {
                 ipHint: '10.10.34.34/24\n2001:4188:2:600:10:10:34:34/112',
               ),
               _GeoAssetsTile(),
+            ],
+          ),
+
+          const SectionHeader('Privacy'),
+          SettingsCard(
+            children: [
+              const SwitchPref(
+                'device.privacy.timezone',
+                'Mask the system time zone',
+                icon: Symbols.schedule_rounded,
+                subtitle:
+                    'While connected, Windows reports the picked zone instead of the real one '
+                    '(Google and similar apps read it). The original zone returns on disconnect.',
+              ),
+              if (d.privacyTimezone)
+                const ChoicePref(
+                  'device.privacy.timezoneZone',
+                  'Time zone',
+                  privacyTimezones,
+                  icon: Symbols.schedule_rounded,
+                ),
+              const SwitchPref(
+                'device.privacy.location',
+                'Turn off Windows Location',
+                icon: Symbols.location_off_rounded,
+                subtitle:
+                    'Denies Wi-Fi/GPS location for every app while connected; the previous '
+                    'state is restored on disconnect. VPN mode only.',
+              ),
+              ListTile(
+                leading: const Icon(Symbols.where_to_vote_rounded),
+                title: const Text('Location traces'),
+                subtitle: const Text(
+                  'What the services see: the exit IP and what this machine tells about itself',
+                ),
+                trailing: const Icon(Symbols.chevron_right_rounded),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const PrivacyCheckPage()),
+                ),
+              ),
             ],
           ),
 

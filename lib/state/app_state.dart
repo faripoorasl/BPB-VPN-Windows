@@ -752,6 +752,15 @@ class AppState extends ChangeNotifier {
           mode == ConnectionMode.worker &&
           variant == ConnectionVariant.browserDialer,
       verifyConnection: mode.verifiesConnection,
+      // The location-trace mask (bpbcore privacy.go): VPN mode only, Proxy mode never
+      // elevates and only covers proxy-aware apps anyway.
+      privacy: proxyMode
+          ? null
+          : {
+              'timezone': device.privacyTimezone,
+              'timezoneZone': device.privacyTimezoneZone,
+              'location': device.privacyLocation,
+            },
     );
   }
 

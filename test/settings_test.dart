@@ -448,4 +448,46 @@ void main() {
       );
     });
   });
+
+  group('Location-trace mask', () {
+    test('defaults: everything off, UTC', () {
+      const d = DeviceSettings();
+      expect(d.privacyTimezone, false);
+      expect(d.privacyTimezoneZone, 'UTC');
+      expect(d.privacyLocation, false);
+    });
+
+    test('the mask settings persist and validate the zone', () {
+      final enabled = DeviceSettings.fromJson({
+        'privacy': {
+          'timezone': true,
+          'timezoneZone': 'Eastern Standard Time',
+          'location': true,
+        },
+      });
+      expect(enabled.privacyTimezone, true);
+      expect(enabled.privacyTimezoneZone, 'Eastern Standard Time');
+      expect(enabled.privacyLocation, true);
+
+      // An unknown zone falls back to UTC; an absent mask keeps the defaults.
+      expect(
+        DeviceSettings.fromJson({
+          'privacy': {'timezoneZone': 'Mars/Standard'},
+        }).privacyTimezoneZone,
+        'UTC',
+      );
+      expect(DeviceSettings.fromJson({}).privacyTimezone, false);
+
+      // Round trip.
+      final back = DeviceSettings.fromJson(enabled.toJson());
+      expect(back.privacyTimezone, true);
+      expect(back.privacyTimezoneZone, 'Eastern Standard Time');
+      expect(back.privacyLocation, true);
+      expect(back.toJson()['privacy'], {
+        'timezone': true,
+        'timezoneZone': 'Eastern Standard Time',
+        'location': true,
+      });
+    });
+  });
 }

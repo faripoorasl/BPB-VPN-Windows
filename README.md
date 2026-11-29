@@ -20,7 +20,7 @@
 ## What the Windows port adds
 
 - **`core/cmd/bpbcore`** — the Windows service host (the Android `MainActivity`/`BpbVpnService`/`CoreManager`/`ExitProcess`/`TrafficMeter` layer, in Go): one Xray instance, the Psiphon/Tor exit processes, traffic sampling, logs, the scanner, the setup-wizard Tor and the verification loop, served to the app over a localhost JSON-lines protocol. It relaunches itself elevated (UAC) only when VPN (TUN) mode needs it; proxy mode never asks for rights.
-- **`lib/services/windows/`** — the platform-channel implementation over that service: Windows file dialogs, Explorer sharing, the system HTTP proxy (`appendHttpProxy`), QR decode from an image (no camera on desktop), the installed-programs list for per-app proxying (routing rules on `process`), and the geo/CA file plumbing.
+- **`lib/services/windows/`** — the platform-channel implementation over that service: Windows file dialogs, Explorer sharing, the system HTTP proxy (`appendHttpProxy`), QR decode from an image (no camera on desktop), the installed-programs list for per-app proxying (routing rules on `process`), the geo/CA file plumbing, and the location-trace mask (`core/cmd/bpbcore/privacy.go`): while connected, the system time zone reports the picked zone and Windows Location Services are off — both restored on disconnect, so apps and services cannot profile the machine's region beyond the exit IP.
 - **`windows/`** — the Flutter Windows runner: fixed-size window (no resize/maximize), single instance, BPB icon and version info.
 
 ## Feature parity

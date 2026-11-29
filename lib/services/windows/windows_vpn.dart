@@ -87,6 +87,7 @@ class WindowsVpnChannel {
     String? sshConfig,
     bool browserDialer = false,
     bool verifyConnection = false,
+    Map<String, dynamic>? privacy,
   }) async {
     await _core.connect(elevated: !proxyOnly);
     final answer = await _core.request('start', {
@@ -107,6 +108,7 @@ class WindowsVpnChannel {
       'sshConfig': sshConfig,
       'browserDialer': browserDialer,
       'verifyConnection': verifyConnection,
+      'privacy': privacy == null ? null : jsonEncode(privacy),
     });
     if (answer.error != null) throw StateError(answer.error!);
   }
@@ -330,6 +332,31 @@ class WindowsVpnChannel {
       ip: '$flag ${geo['ip'] as String}',
       isp: geo['organization_name'] as String?,
     );
+  }
+
+  /// The same geo lookup with every field the endpoints give (country, city, timezone) —
+  /// the location-trace page's input.
+  static Future<Map<String, String>> getMyIpGeo(String url) async {
+    final answer = await _core.request('getMyIp', {
+      'url': url,
+    }, const Duration(seconds: 20));
+    if (answer.error != null || answer.result is! Map) return {};
+    return {
+      for (final e in (answer.result as Map).entries)
+        if (e.value is String) '${e.key}': e.value as String,
+    };
+  }
+
+  /// The system's location-trace state (the bpbcore privacyStatus): the zone Windows
+  /// reports, whether the mask is applied and the Location Services state.
+  static Future<Map<String, dynamic>?> privacyStatus() async {
+    try {
+      final answer = await _core.request('privacyStatus');
+      if (answer.error != null || answer.result is! Map) return null;
+      return Map<String, dynamic>.from(answer.result as Map);
+    } catch (_) {
+      return null;
+    }
   }
 
   static Future<String> sshHostKey() async {
