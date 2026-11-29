@@ -125,7 +125,7 @@ func timeFromSystemTime(st *systemTime, year int) time.Time {
 		day = 1
 	}
 	return time.Date(year, time.Month(st.Month), day,
-		int(st.Hour), int(st.Minute), int(st.Second), int(st.Millisecond)*1_000_000, time.UTC)
+		int(st.Hour), int(st.Minute), int(st.Second), int(st.Milliseconds)*1_000_000, time.UTC)
 }
 
 func utf16String(u []uint16) string {
@@ -250,7 +250,7 @@ func maskLocation() (*savedLocation, string) {
 		}
 	}
 	if key, err := registry.OpenKey(registry.LOCAL_MACHINE, policyKey, registry.QUERY_VALUE); err == nil {
-		value, _, err := key.GetIntegerValue("DisableLocation")
+		_, _, err := key.GetIntegerValue("DisableLocation")
 		key.Close()
 		saved.PolicyExisted = err == nil
 	}
@@ -335,10 +335,27 @@ func stopService(name string) string {
 		return "" // not installed: nothing to stop
 	}
 	defer s.Close()
-	if err := s.Stop(); err != nil {
+	// mgr.Service has no Stop(): send the stop control and wait for the state change.
+	if _, err := s.Control(svc.Stop); err != nil {
 		return err.Error()
 	}
-	return ""
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		state, err := s.Query()
+		if err != nil {
+			return err.Error()
+		}
+		if state.State != svc.StopPending && state.State != svc.Running {
+			return ""
+		}
+		if state.State == svc.Stopped {
+			return ""
+		}
+		if time.Now().After(deadline) {
+			return "stopping lfsvc timed out"
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 func startService(name string) string {
