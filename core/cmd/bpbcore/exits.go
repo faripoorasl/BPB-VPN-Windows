@@ -50,7 +50,8 @@ type exitLine struct {
 type exitProcess struct {
 	mu      sync.Mutex
 	cmd     *exec.Cmd
-	log     string // "tor" or "psiphon"
+	stdin   io.WriteCloser // the child's stdin: the exits quit when it closes
+	log     string         // "tor" or "psiphon"
 	onExit  func(message string)
 	lastErr string
 	stopped bool
@@ -66,6 +67,15 @@ func runExitProcess(dir, log string, command []string, workDir string, parse fun
 
 	cmd := exec.Command(command[0], command[1:]...)
 	cmd.Dir = workDir
+	// The exits quit when their stdin closes (psiphon/main.go), so the pipe must be held
+	// open for the process's lifetime: without it the child reads EOF at once and dies
+	// before connecting. stop() closes it for a clean shutdown.
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		p.lastErr = err.Error()
+		return p
+	}
+	p.stdin = stdin
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		p.lastErr = err.Error()
@@ -151,13 +161,18 @@ func runExitProcess(dir, log string, command []string, workDir string, parse fun
 }
 
 // error is "" when the exit is running; otherwise why it failed (ExitProcess.start throws).
+// A process that exited without an error line is a failure too: the caller must never go on
+// as if the exit were up.
 func (p *exitProcess) error() string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.cmd == nil && p.lastErr != "" {
+	if p.cmd != nil {
+		return ""
+	}
+	if p.lastErr != "" {
 		return p.lastErr
 	}
-	return ""
+	return strings.ToUpper(p.log[:1]) + p.log[1:] + " stopped"
 }
 
 // stop closes stdin first (Psiphon exits when it closes) and kills the process.
@@ -165,14 +180,13 @@ func (p *exitProcess) stop() {
 	p.mu.Lock()
 	p.stopped = true
 	cmd := p.cmd
+	stdin := p.stdin
 	p.mu.Unlock()
 	if cmd == nil {
 		return
 	}
-	if cmd.Stdin != nil {
-		if c, ok := cmd.Stdin.(io.WriteCloser); ok {
-			c.Close()
-		}
+	if stdin != nil {
+		_ = stdin.Close()
 	}
 	_ = cmd.Process.Kill()
 	_, _ = cmd.Process.Wait()

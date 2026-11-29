@@ -10,6 +10,11 @@ cd "$(dirname "$0")/../core"
 go vet ./cmd/bpbcore
 go test ./... -count=1 -timeout 420s
 go build -o bpbcore ./cmd/bpbcore
+# The exit-process integration test (bpbcore_exit_test) also spawns the real psiphon
+# binary and its config resource, both next to the host binary it is given.
+(cd ../psiphon && CGO_ENABLED=0 go build -o ../core/psiphon .)
+mkdir -p resources
+cp ../android/app/src/main/assets/psiphon_config.json resources/
 cd ..
 export BPBCORE_BIN="$(pwd)/core/bpbcore"
 flutter test
