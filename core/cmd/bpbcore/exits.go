@@ -50,6 +50,7 @@ type exitLine struct {
 type exitProcess struct {
 	mu      sync.Mutex
 	cmd     *exec.Cmd
+	job     uintptr        // the kill-on-close job object keeping it from outliving us
 	stdin   io.WriteCloser // the child's stdin: the exits quit when it closes
 	log     string         // "tor" or "psiphon"
 	onExit  func(message string)
@@ -60,8 +61,10 @@ type exitProcess struct {
 // runExitProcess runs the exit binary and blocks until it is ready, however long that takes:
 // the exit keeps trying, and stop (Disconnect) is the way to give up — ExitProcess.start.
 // With copyOutput the process's output is copied as is to its log (Psiphon); otherwise it
-// writes its own log and the output only goes to the service's log (Tor).
-func runExitProcess(dir, log string, command []string, workDir string, parse func(string) exitLine, copyOutput bool, onStarted func(), onExit func(string)) *exitProcess {
+// writes its own log and the output only goes to the service's log (Tor). onSpawn runs the
+// moment the process exists — long before it is ready — so the owner can register it and a
+// concurrent stop still finds and kills it (the starter blocks until ready).
+func runExitProcess(dir, log string, command []string, workDir string, parse func(string) exitLine, copyOutput bool, onSpawn func(*exitProcess), onStarted func(), onExit func(string)) *exitProcess {
 	p := &exitProcess{log: log, onExit: onExit}
 	appendLog(dir, log, "starting")
 
@@ -91,6 +94,12 @@ func runExitProcess(dir, log string, command []string, workDir string, parse fun
 		return p
 	}
 	p.cmd = cmd
+	// In a kill-on-close job: when the service dies for any reason, the exit (and Tor's
+	// lyrebird) die with it instead of lingering with the exit's ports bound.
+	attachExitJob(p)
+	if onSpawn != nil {
+		onSpawn(p)
+	}
 
 	ready := make(chan struct{})
 	var readyOne sync.Once
@@ -125,10 +134,11 @@ func runExitProcess(dir, log string, command []string, workDir string, parse fun
 	go copyLines(stdout, handle)
 	go func() {
 		copyLines(stderr, handle)
-		// Stdout closed: the process exited.
+		// Stdout closed: the process exited. Its job can go too (nothing is left to kill).
 		if out != nil {
 			out.Close()
 		}
+		releaseExitJob(p)
 		p.mu.Lock()
 		wasStopped := p.stopped
 		p.cmd = nil
@@ -209,8 +219,9 @@ var (
 )
 
 // startPsiphon runs the bundled psiphon binary; its config is the app's psiphon_config.json
-// resource plus the connection's fields (PsiphonExit.start).
-func startPsiphon(dir, binDir, region string, direct bool, extra *string, setDetail func(string), onExit func(string)) *exitProcess {
+// resource plus the connection's fields (PsiphonExit.start). onSpawn runs when the process
+// exists, long before it is ready (see runExitProcess).
+func startPsiphon(dir, binDir, region string, direct bool, extra *string, setDetail func(string), onSpawn func(*exitProcess), onExit func(string)) *exitProcess {
 	dataDir := filepath.Join(dir, "psiphon")
 	os.MkdirAll(dataDir, 0o755)
 
@@ -300,6 +311,7 @@ func startPsiphon(dir, binDir, region string, direct bool, extra *string, setDet
 			return exitLine{}
 		},
 		true, // the output is copied as is to the Psiphon log
+		onSpawn,
 		nil,
 		onExit,
 	)
@@ -315,7 +327,8 @@ var torReasonRe = regexp.MustCompile(`REASON=(\S+)`)
 
 // startTor runs the bundled tor with its torrc; as an exit it reaches relays through Xray's
 // tor-in inbound, without bridges; direct types use the chosen bridges (TorExit.start).
-func startTor(dir, binDir, region string, direct bool, bridge *string, customBridges []string, setDetail func(string), onExit func(string)) *exitProcess {
+// onSpawn runs when the process exists, long before it is ready (see runExitProcess).
+func startTor(dir, binDir, region string, direct bool, bridge *string, customBridges []string, setDetail func(string), onSpawn func(*exitProcess), onExit func(string)) *exitProcess {
 	torDir := filepath.Join(dir, "tor")
 	dataDir := filepath.Join(torDir, "data")
 	os.MkdirAll(dataDir, 0o755)
@@ -393,6 +406,7 @@ func startTor(dir, binDir, region string, direct bool, bridge *string, customBri
 		torDir,
 		parseTorOutput,
 		false, // Tor writes its own log (torrc)
+		onSpawn,
 		func() { followTorControl(dir, dataDir, setDetail) },
 		onExit,
 	)
@@ -707,6 +721,19 @@ func (st *setupTor) stop() {
 }
 
 // endregion
+
+// exitBindMessage turns a bind failure reported by the exit binary into the message the app
+// shows: its SOCKS/DNS ports (10829/10830) are held by a leftover process of an earlier
+// session or by another program. Other errors pass through unchanged.
+func exitBindMessage(msg string) string {
+	switch {
+	case strings.Contains(msg, "bind"), strings.Contains(msg, "address already in use"),
+		strings.Contains(msg, "Only one usage"):
+		return "The exit could not start: its local port is already in use by a leftover " +
+			"process or another program. Try connecting again; restart the app if it keeps failing."
+	}
+	return msg
+}
 
 // orFastest formats an empty region for the log lines.
 func orFastest(region string) string {

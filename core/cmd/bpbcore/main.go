@@ -24,7 +24,7 @@ import (
 )
 
 // Version of the bpbcore host itself (not Xray's, see the version method).
-const hostVersion = "1.4.0"
+const hostVersion = "1.4.3"
 
 func main() {
 	service := flag.Bool("service", false, "run the app-facing service")
@@ -60,6 +60,12 @@ func runService(infoFilePath string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
+	// A stale service from an earlier run — one the app could not reach again — holds the
+	// local proxy ports and may have exit children: kill it and the orphans before this one
+	// takes over. killStaleCores waits for the deaths, so their deferred info-file removal
+	// has run before this service writes its own.
+	killStaleCores(exeDir())
+	killOrphanExits(exeDir())
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)

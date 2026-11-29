@@ -74,13 +74,17 @@ type Service struct {
 	core    *xray.Controller
 	scanner *xray.ScannerBridge
 
-	// The exit ("psiphon" / "tor"), its readiness and its detail line.
+	// The exit ("psiphon" / "tor"), its readiness and its detail line. The exit is registered
+	// the moment its process exists (startPsiphon blocks until it is ready): a concurrent
+	// stop must always find it and kill it, or a cancelled start leaks the process with the
+	// exit's ports bound — the next connection then fails with a bind error.
 	exit      *exitProcess
 	setupTor  *setupTor
 	verifier  *verificationState
 	tickerOn  bool
 	traffic   TrafficMeter
 	stopReq   bool
+	gen       int // bumped on every stop: a start that lost the race gives up
 	lastState stateEvent
 	privacy   privacyMask
 }
@@ -572,9 +576,22 @@ func (s *Service) startSync(opts *startOptions) string {
 	return ""
 }
 
-// startExit is BpbVpnService.startExit: one Psiphon or Tor exit at a time.
+// startExit is BpbVpnService.startExit: one Psiphon or Tor exit at a time. The exit is
+// registered the moment its process exists, so a stop that arrives while it is still
+// launching (finding a server can take a while) kills it instead of leaking it.
 func (s *Service) startExit(exit string, opts *startOptions) string {
+	// A leftover exit from an earlier session (a crashed service, a cancelled start before
+	// the fix) can hold the exit's ports: sweep our own leftovers first.
+	killOrphanExits(s.binDir)
+	gen := s.generation()
 	exitName := exit
+	register := func(p *exitProcess) {
+		s.setExit(p)
+		if s.generation() != gen {
+			// The session was cancelled while the process was spawning.
+			p.stop()
+		}
+	}
 	onExit := func(message string) {
 		logf("exit (%s) stopped: %s", exitName, message)
 		s.mu.Lock()
@@ -585,18 +602,37 @@ func (s *Service) startExit(exit string, opts *startOptions) string {
 			s.setState(stateDisconnected, message)
 		}
 	}
+	var p *exitProcess
 	switch exit {
 	case "psiphon":
-		s.exit = startPsiphon(s.dir, s.binDir, opts.ExitRegion, opts.ExitDirect, opts.PsiphonConfig, s.detailSink(), onExit)
-		return s.exit.error()
+		p = startPsiphon(s.dir, s.binDir, opts.ExitRegion, opts.ExitDirect, opts.PsiphonConfig, s.detailSink(), register, onExit)
 	case "tor":
-		s.exit = startTor(s.dir, s.binDir, opts.ExitRegion, opts.ExitDirect, opts.TorBridge, opts.TorCustomBridges, s.detailSink(), onExit)
-		return s.exit.error()
+		p = startTor(s.dir, s.binDir, opts.ExitRegion, opts.ExitDirect, opts.TorBridge, opts.TorCustomBridges, s.detailSink(), register, onExit)
 	case "ssh":
 		return "" // the SSH SOCKS is owned by the Go controller and started with Xray
 	default:
 		return "Unknown exit: " + exit
 	}
+	if s.generation() != gen {
+		// Stopped or restarted while the exit was launching: the registration's stop (or
+		// stopSync) already took the process down; this start gives up quietly.
+		return ""
+	}
+	return exitBindMessage(p.error())
+}
+
+// setExit registers the running exit process (called the moment it exists).
+func (s *Service) setExit(p *exitProcess) {
+	s.mu.Lock()
+	s.exit = p
+	s.mu.Unlock()
+}
+
+// generation is the service's stop counter: it changes whenever the connection is stopped.
+func (s *Service) generation() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.gen
 }
 
 // detailSink returns the callback the exits use for the home page's detail line.
@@ -700,6 +736,7 @@ func (s *Service) stop() {
 		return
 	}
 	s.stopReq = true
+	s.gen++
 	s.mu.Unlock()
 	s.setState(stateDisconnecting, "")
 	s.stopSync()
@@ -711,13 +748,14 @@ func (s *Service) stopSync() {
 	s.mu.Lock()
 	s.verifier.stop()
 	s.tickerOn = false
+	exit := s.exit
+	s.exit = nil
 	s.mu.Unlock()
 	if s.setupTor != nil {
 		s.setupTor.stop()
 	}
-	if s.exit != nil {
-		s.exit.stop()
-		s.exit = nil
+	if exit != nil {
+		exit.stop()
 	}
 	stopBrowserDialer()
 	_ = s.core.Stop()

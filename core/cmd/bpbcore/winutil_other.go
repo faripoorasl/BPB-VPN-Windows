@@ -1,7 +1,6 @@
 //go:build !windows
 
 // Non-Windows stubs, so the host builds (and the integration tests run) on other platforms.
-//
 package main
 
 import "os/exec"
@@ -19,3 +18,10 @@ func openURL(url string) bool {
 	}
 	return true
 }
+
+// attachExitJob is the Windows job object's stub: on other platforms the exits die with the
+// service through their closed stdin.
+func attachExitJob(p *exitProcess) {}
+
+// releaseExitJob is the Windows job object's stub.
+func releaseExitJob(p *exitProcess) {}

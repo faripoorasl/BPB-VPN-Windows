@@ -2,7 +2,7 @@ name: bpb
 description: "Cross-platform VPN client."
 publish_to: "none"
 
-version: 1.4.2+15
+version: 1.4.3+16
 
 environment:
   sdk: ^3.13.5
