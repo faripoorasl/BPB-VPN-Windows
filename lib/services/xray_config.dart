@@ -388,6 +388,29 @@ class XrayConfigBuilder {
   /// chain proxy.
   bool get _hasExit => _chainedExit || _exit == ExitNode.chain;
 
+  /// The location shield: while an exit is set, DNS and the bypass rules also leave through
+  /// the exit. The connection's own egress still geo-locates to the user's country (the
+  /// MASQUE / WARP egress does), so anything else can be seen as coming from Iran.
+  bool get _shield => _hasExit && device.privacyShield;
+
+  /// Shield's DNS: resolve through the exit instead of the connection. Domain fronting's
+  /// DNS is the system's localhost (outside Xray's routing) — nothing to re-route there.
+  bool get _shieldDns => _shield && device.privacyShieldDns && !_frontedExit;
+
+  /// Shield's strict mode: the bypassed sites also route through the exit.
+  bool get _shieldStrict => _shield && device.privacyShieldStrict;
+
+  /// The shield's DoH address: an IP-literal one needs no bootstrap resolution (which would
+  /// have to come from somewhere), so the remote DNS is kept when it is one, otherwise
+  /// Cloudflare's. It routes through the exit (see the exit-doh rule), so the resolver sees
+  /// the exit's region — not the connection's.
+  String get _exitDoh {
+    final host = _dnsHost(_general.remoteDns);
+    final ip = InternetAddress.tryParse(host);
+    if (ip == null) return 'https://1.1.1.1/dns-query';
+    return 'https://${ip.type == InternetAddressType.IPv6 ? '[$host]' : host}/dns-query';
+  }
+
   /// Where the exit's own connections enter routing, to go through the connection: the exit
   /// process's inbound (psiphon-in / tor-in), or chain-in, the chain proxy's loopback.
   String get _exitInbound => '${_exit.name}-in';
@@ -1196,9 +1219,20 @@ class XrayConfigBuilder {
     }
 
     if (!isServerlessPacket && !isServerlessDns) {
-      servers.add(_dnsServer(remoteDns, tag: 'remote-dns'));
-      if (_isExitProcess) {
-        servers.add(_dnsServer("127.0.0.1", port: 10830, tag: 'exit-dns'));
+      // With the shield, resolution goes through the exit: the exit process's own resolver
+      // first (it resolves inside the exit tunnel), then a DoH over the exit. The remote DNS
+      // over the connection would tell the resolver that the connection's egress — whose
+      // geo-IP can be Iran even with an exit — is the one asking.
+      if (_shieldDns) {
+        if (_isExitProcess) {
+          servers.add(_dnsServer("127.0.0.1", port: exitDnsPort, tag: 'exit-dns'));
+        }
+        servers.add(_dnsServer(_exitDoh, tag: 'exit-doh'));
+      } else {
+        servers.add(_dnsServer(remoteDns, tag: 'remote-dns'));
+        if (_isExitProcess) {
+          servers.add(_dnsServer("127.0.0.1", port: exitDnsPort, tag: 'exit-dns'));
+        }
       }
     }
 
@@ -1373,15 +1407,25 @@ class XrayConfigBuilder {
 
     final outTag = isBalancer ? 'all-proxies' : 'proxy';
 
-    // Through the connection itself: the remote DNS over VLESS / WARP (also with a Psiphon / Tor
-    // exit, like BPB with a chain proxy, since the connection is up first), and Psiphon / Tor
-    // reaching their servers as an exit (Serverless: with fragment).
+    // Through the connection itself: the remote DNS over VLESS / WARP (also with a Psiphon /
+    // Tor exit, like BPB with a chain proxy, since the connection is up first), and Psiphon /
+    // Tor reaching their servers as an exit (Serverless: with fragment). The shield's DoH is
+    // the exception: it must leave through the exit, not the connection.
     if (!_frontedExit && !isServerlessDns) {
-      add(
-        inboundTag: [if (_hasExit) _exitInbound, 'remote-dns'],
-        outbound: outTag,
-        balancer: isBalancer,
-      );
+      if (_shieldDns) {
+        add(
+          inboundTag: [if (_hasExit) _exitInbound],
+          outbound: outTag,
+          balancer: isBalancer,
+        );
+        add(inboundTag: const ['exit-doh'], outbound: 'exit');
+      } else {
+        add(
+          inboundTag: [if (_hasExit) _exitInbound, 'remote-dns'],
+          outbound: outTag,
+          balancer: isBalancer,
+        );
+      }
     }
 
     if (isServerlessDns) {
@@ -1419,7 +1463,17 @@ class XrayConfigBuilder {
       if (_antiSanction)
         ...routing.sanctionBypass.domains.map((d) => 'domain:$d'),
     ];
-    add(domain: bypassDomains, outbound: 'direct');
+    // Strict: the bypassed sites leave through the exit as well — an Iran IP-check site then
+    // sees the exit IP too. Only the local network stays direct.
+    if (_shieldStrict) {
+      add(domain: const ['geosite:private'], outbound: 'direct');
+      final rest = bypassDomains
+          .where((d) => d != 'geosite:private')
+          .toList();
+      if (rest.isNotEmpty) add(domain: rest, outbound: 'exit');
+    } else {
+      add(domain: bypassDomains, outbound: 'direct');
+    }
 
     final blockIps = [
       '10.10.34.34/24',
@@ -1434,7 +1488,13 @@ class XrayConfigBuilder {
       ...geo.where((g) => !g.isBlock && g.geoip != null).map((g) => g.geoip!),
       ...routing.bypass.ips,
     ];
-    add(ip: bypassIps, outbound: 'direct');
+    if (_shieldStrict) {
+      add(ip: const ['geoip:private'], outbound: 'direct');
+      final rest = bypassIps.where((ip) => ip != 'geoip:private').toList();
+      if (rest.isNotEmpty) add(ip: rest, outbound: 'exit');
+    } else {
+      add(ip: bypassIps, outbound: 'direct');
+    }
 
     if (_hasExit) rules.insertAll(0, exitWorkerlessRules);
     // The worker and Tor only carry TCP (the worker also DNS); refuse other UDP so apps fall

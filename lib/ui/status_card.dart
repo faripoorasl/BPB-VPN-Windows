@@ -214,6 +214,19 @@ class _Metrics extends StatelessWidget {
         label: 'Ping',
         value: connected ? const _PingButton() : const Text('—'),
       ),
+      // The shield's self-check ran and Iran stayed visible: the exit isn't hiding the
+      // location (the exit may have refused, or the mode has no shield).
+      if (connected && state.shieldAlarm)
+        _Metric(
+          icon: Symbols.warning_rounded,
+          label: 'Exit location',
+          value: Text(
+            'Iran still visible — reconnect or check Settings → Privacy',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ),
       // Through the worker alone, Cloudflare-hosted sites see the proxy IP and others the
       // worker's exit IP. WARP, Serverless and the chain / Psiphon exits have a single exit IP.
       _Metric(

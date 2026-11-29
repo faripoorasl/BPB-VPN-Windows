@@ -487,7 +487,19 @@ void main() {
         'timezone': true,
         'timezoneZone': 'Eastern Standard Time',
         'location': true,
+        // The location shield: on with DNS through the exit, strict off, by default.
+        'shield': true,
+        'shieldDns': true,
+        'shieldStrict': false,
       });
+      // The shield's switches persist too.
+      final shield = DeviceSettings.fromJson({
+        'privacy': {'shield': false, 'shieldStrict': true},
+      });
+      expect(shield.privacyShield, false);
+      expect(shield.privacyShieldDns, true);
+      expect(shield.privacyShieldStrict, true);
+      expect(shield.toJson()['privacy'], containsPair('shieldStrict', true));
     });
   });
 }

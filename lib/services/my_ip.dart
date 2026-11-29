@@ -14,13 +14,27 @@ class MyIps {
   final ({String ip, String? isp})? cloudflare;
   final ({String ip, String? isp})? other;
   final ({String ip, String? isp})? local;
-  const MyIps({this.cloudflare, this.other, this.local});
+
+  /// The ISO code of the general exit IP's country ('IR' means Iran is still visible).
+  final String? country;
+  const MyIps({this.cloudflare, this.other, this.local, this.country});
 
   /// True when connected (has tunnel exit IPs).
   bool get isConnected => cloudflare != null || other != null;
 
   /// True when disconnected but we have a local ISP IP.
   bool get hasLocal => local != null;
+}
+
+/// The geo lookup's answer as the IP records show it: the flag-prefixed IP and the ISP.
+({String ip, String? isp})? _geoRecord(Map<String, String> geo) {
+  final ip = geo['ip'];
+  if (ip == null || ip.isEmpty) return null;
+  final code = (geo['country_code'] ?? '').toUpperCase();
+  return (
+    ip: code.isEmpty ? ip : '${countryFlag(code)} $ip',
+    isp: geo['organization_name'],
+  );
 }
 
 /// Fetches exit IPs through the tunnel when connected, and always fetches the local ISP IP.
@@ -38,10 +52,16 @@ Future<MyIps> fetchMyIps({required bool connected}) async {
   final uriCf = Uri.https('ifconfig.io', '/all.json', {'nocache': nocache}).toString();
   try {
     final results = await Future.wait([
-      VpnChannel.getMyIp(uriCf),
-      VpnChannel.getMyIp(uri),
+      VpnChannel.getMyIpGeo(uriCf),
+      VpnChannel.getMyIpGeo(uri),
     ]);
-    return MyIps(cloudflare: results[0], other: results[1], local: local);
+    final code = (results[1]['country_code'] ?? '').toUpperCase();
+    return MyIps(
+      cloudflare: _geoRecord(results[0]),
+      other: _geoRecord(results[1]),
+      country: code.isEmpty ? null : code,
+      local: local,
+    );
   } catch (_) {
     return MyIps(local: local);
   }

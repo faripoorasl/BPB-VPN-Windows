@@ -696,6 +696,34 @@ class SettingsPage extends StatelessWidget {
                     'Denies Wi-Fi/GPS location for every app while connected; the previous '
                     'state is restored on disconnect. VPN mode only.',
               ),
+              const SwitchPref(
+                'device.privacy.shield',
+                'Location shield',
+                icon: Symbols.shield_moon_rounded,
+                subtitle:
+                    'While an exit is set, DNS and the bypass rules leave through the exit too — '
+                    'nothing goes out with the connection\'s own IP, whose geo-IP can still be '
+                    'Iran (the MASQUE / WARP egress is). Iran is detected after connecting and '
+                    'the shield turns itself on once if needed.',
+              ),
+              if (d.privacyShield) ...[
+                const SwitchPref(
+                  'device.privacy.shieldDns',
+                  'Resolve DNS through the exit',
+                  icon: Symbols.dns_rounded,
+                  subtitle:
+                      'The resolver and the CDNs see the exit\'s region, not the connection\'s '
+                      '(no Iranian subnets, no Iranian CDN answers).',
+                ),
+                const SwitchPref(
+                  'device.privacy.shieldStrict',
+                  'Route everything through the exit',
+                  icon: Symbols.alt_route_rounded,
+                  subtitle:
+                      'The bypassed sites (the Iran list and custom rules) also use the exit IP. '
+                      'Some Iran-only services may get slower or refuse foreign IPs.',
+                ),
+              ],
               ListTile(
                 leading: const Icon(Symbols.where_to_vote_rounded),
                 title: const Text('Location traces'),

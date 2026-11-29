@@ -170,6 +170,19 @@ class AppState extends ChangeNotifier {
   MyIps? myIps;
   bool loadingIps = false;
 
+  /// The exit's country as the world sees it for the general traffic ('IR' = Iran visible).
+  String? exitCountry;
+
+  /// True when Iran stayed visible after the shield's self-check and its fix attempts.
+  bool shieldAlarm = false;
+
+  /// The connectedAt of the session whose self-check already ran (one per session).
+  DateTime? _shieldCheckedSession;
+
+  /// One fix attempt (shield on / fresh exit) per connect episode; reset on disconnect and
+  /// on a healthy check, so a stubborn exit can't cause reconnect after reconnect.
+  bool _shieldFixTried = false;
+
   /// This phone's address on Wi-Fi / hotspot / USB tethering (null on mobile data only).
   String? lanIp;
 
@@ -575,6 +588,7 @@ class AppState extends ChangeNotifier {
         totalUp = totalDown = 0;
         if (mode == ConnectionMode.ssh) unawaited(_rememberSshHostKey());
         unawaited(refreshMyIps());
+        unawaited(_shieldSelfCheck());
         unawaited(refreshUsage());
         _redeployDue(); // The API may only be reachable through the tunnel.
       }
@@ -584,6 +598,7 @@ class AppState extends ChangeNotifier {
       if (status == VpnStatus.disconnected) {
         pingMs = null;
         needsReconnect = false;
+        _shieldFixTried = false;
         unawaited(refreshMyIps()); // Fetch local ISP IP when disconnected
       }
     }
@@ -907,10 +922,67 @@ class AppState extends ChangeNotifier {
     notifyListeners();
     try {
       myIps = await fetchMyIps(connected: isConnected);
+      exitCountry = myIps?.country;
+      if (exitCountry != 'IR') shieldAlarm = false;
     } finally {
       loadingIps = false;
       notifyListeners();
     }
+  }
+
+  /// An exit behind the connection, where the shield applies: Psiphon / Tor as the type are
+  /// the tunnel itself (the remote DNS already leaves through them).
+  bool get _hasChainedExit =>
+      mode != ConnectionMode.psiphon &&
+      mode != ConnectionMode.tor &&
+      exitNode != ExitNode.worker;
+
+  /// The location shield's self-check, one per session: what country the general traffic's
+  /// exit reports. Still Iran? The location isn't hidden — the shield is off or the exit
+  /// didn't engage. Turn the shield on and reconnect; with the shield already on, reconnect
+  /// once for a fresh exit process. Still Iran after that? Raise the alarm for the UI.
+  Future<void> _shieldSelfCheck() async {
+    final session = connectedAt;
+    if (session == null ||
+        _shieldCheckedSession == session ||
+        proxyMode ||
+        exitNode == ExitNode.worker) {
+      return;
+    }
+    _shieldCheckedSession = session;
+    await Future<void>.delayed(const Duration(seconds: 5)); // let the tunnel settle
+    if (!isConnected || connectedAt != session) return;
+    try {
+      final geo = await VpnChannel.getMyIpGeo(
+        'https://ipv4.geojs.io/v1/ip/geo.json',
+      );
+      final code = (geo['country_code'] ?? '').toUpperCase();
+      exitCountry = code.isEmpty ? null : code;
+    } catch (_) {
+      exitCountry = null;
+    }
+    notifyListeners();
+    if (exitCountry != 'IR') {
+      shieldAlarm = false;
+      _shieldFixTried = false;
+      notifyListeners();
+      return;
+    }
+    if (_hasChainedExit && !device.privacyShield) {
+      // The shield routes the leaks through the exit: enable it (it reconnects).
+      write('device.privacy.shield', true);
+      _shieldFixTried = true;
+      unawaited(reconnect());
+      return;
+    }
+    if (!_shieldFixTried) {
+      // The shield is on (or has nothing to fix): a fresh exit process may engage it.
+      _shieldFixTried = true;
+      unawaited(reconnect());
+      return;
+    }
+    shieldAlarm = true;
+    notifyListeners();
   }
 
   /// The LAN and local ISP address can change (Wi-Fi switch, hotspot on/off), so it's re-checked often.

@@ -1239,6 +1239,19 @@ class DeviceSettings {
   /// Windows Location Services off while connected.
   final bool privacyLocation;
 
+  /// The location shield: while an exit is set, DNS and the bypass rules leave through the
+  /// exit too. The connection's own egress still geo-locates to the user's country (the
+  /// MASQUE / WARP egress does), so anything not leaving through the exit can be seen as Iran.
+  final bool privacyShield;
+
+  /// Shield part one: DNS resolution through the exit (the exit's resolver, then a DoH over
+  /// the exit) instead of the connection.
+  final bool privacyShieldDns;
+
+  /// Shield part two: the bypassed sites (the Iran list and custom rules) also route
+  /// through the exit, so even IP-check sites see the exit IP.
+  final bool privacyShieldStrict;
+
   const DeviceSettings({
     this.appMode = AppMode.vpn,
     this.logLevel = 'warning',
@@ -1266,6 +1279,9 @@ class DeviceSettings {
     this.privacyTimezone = false,
     this.privacyTimezoneZone = 'UTC',
     this.privacyLocation = false,
+    this.privacyShield = true,
+    this.privacyShieldDns = true,
+    this.privacyShieldStrict = false,
   });
 
   static DeviceSettings fromJson(Map<String, dynamic> j) {
@@ -1337,6 +1353,9 @@ class DeviceSettings {
           ? privacy['timezoneZone'] as String
           : d.privacyTimezoneZone,
       privacyLocation: _bool(privacy['location'], d.privacyLocation),
+      privacyShield: _bool(privacy['shield'], d.privacyShield),
+      privacyShieldDns: _bool(privacy['shieldDns'], d.privacyShieldDns),
+      privacyShieldStrict: _bool(privacy['shieldStrict'], d.privacyShieldStrict),
     );
   }
 
@@ -1373,6 +1392,9 @@ class DeviceSettings {
       'timezone': privacyTimezone,
       'timezoneZone': privacyTimezoneZone,
       'location': privacyLocation,
+      'shield': privacyShield,
+      'shieldDns': privacyShieldDns,
+      'shieldStrict': privacyShieldStrict,
     },
   };
 

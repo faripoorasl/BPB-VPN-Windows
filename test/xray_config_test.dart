@@ -498,14 +498,19 @@ void main() {
       }, reason: name);
       expect(outboundsOf(c, 'exit').length, 2, reason: name);
       final rules = (c['routing']['rules'] as List).cast<Map>();
-      // chain-in goes through the connection with the remote DNS, before the bypass / block rules.
+      // chain-in goes through the connection (the location shield's DoH leaves through the
+      // exit instead of the connection's remote DNS), before the bypass / block rules.
       final chainIn = rules.indexWhere(
         (r) => (r['inboundTag'] as List?)?.contains('chain-in') ?? false,
       );
-      expect(rules[chainIn]['inboundTag'], [
-        'chain-in',
-        'remote-dns',
-      ], reason: name);
+      expect(rules[chainIn]['inboundTag'], ['chain-in'], reason: name);
+      expect(
+        rules.firstWhere(
+          (r) => (r['inboundTag'] as List?)?.contains('exit-doh') ?? false,
+        )['outboundTag'],
+        'exit',
+        reason: name,
+      );
       expect(rules[chainIn]['balancerTag'], 'all-proxies', reason: name);
       expect(
         rules.indexWhere((r) => r['domain'] != null || r['ip'] != null),
@@ -599,16 +604,23 @@ void main() {
         (r) => (r['inboundTag'] as List?)?.contains('psiphon-in') ?? false,
       );
       expect(upRule['balancerTag'], 'all-proxies');
-      // Remote DNS: the VLESS remote DNS through the balancer, as BPB does with a chain proxy.
-      final remote = (c['dns']['servers'] as List).whereType<Map>().firstWhere(
-        (d) => d['tag'] == 'remote-dns',
-      );
-      expect(remote['address'], 'tcp://1.1.1.1');
+      // The location shield (on by default): resolution leaves through the exit — Psiphon's
+      // own resolver first, then a DoH over the exit — and the connection's remote DNS is
+      // gone, so no resolver ever sees the connection's egress (whose geo-IP can be Iran).
+      final servers = (c['dns']['servers'] as List)
+          .whereType<Map>()
+          .where((d) => d['tag'] != null)
+          .toList();
+      expect(servers.first['tag'], 'exit-dns');
+      expect(servers.first['address'], '127.0.0.1');
+      expect(servers[1]['tag'], 'exit-doh');
+      expect(servers[1]['address'], 'https://1.1.1.1/dns-query');
+      expect(servers.any((d) => d['tag'] == 'remote-dns'), isFalse);
       expect(
         rules.firstWhere(
-          (r) => (r['inboundTag'] as List?)?.contains('remote-dns') ?? false,
-        )['balancerTag'],
-        'all-proxies',
+          (r) => (r['inboundTag'] as List?)?.contains('exit-doh') ?? false,
+        )['outboundTag'],
+        'exit',
       );
       expect(rules.last, containsPair('outboundTag', 'exit'));
       expect(rules.last['network'], 'tcp,udp');
@@ -737,20 +749,23 @@ void main() {
         isFalse,
       );
       expect(inboundRule(c, 'tor-in')['balancerTag'], 'all-proxies');
-      expect(inboundRule(c, 'tor-in')['inboundTag'], [
-        'tor-in',
-        'remote-dns',
-      ]); // one rule for both
-      // Remote DNS: the VLESS remote DNS through the balancer, not Tor's DNSPort (that's for the
-      // Tor type, which has no VLESS / WARP to go through).
-      final servers = (c['dns']['servers'] as List).whereType<Map>();
-      expect(
-        servers.firstWhere((d) => d['tag'] == 'remote-dns')['address'],
-        'tcp://1.1.1.1',
-      );
-      expect(servers.any((d) => d['address'] == '127.0.0.1'), isTrue);
-      expect(inboundRule(c, 'remote-dns')['balancerTag'], 'all-proxies');
+      expect(inboundRule(c, 'tor-in')['inboundTag'], ['tor-in']);
+      // The location shield (on by default): resolution leaves through the exit — Tor's
+      // DNSPort first, then a DoH over the exit — not the connection's remote DNS.
+      final servers = (c['dns']['servers'] as List)
+          .whereType<Map>()
+          .where((d) => d['tag'] != null)
+          .toList();
+      expect(servers.first['tag'], 'exit-dns');
+      expect(servers.first['address'], '127.0.0.1');
+      expect(servers[1]['tag'], 'exit-doh');
       final rules = rulesOf(c);
+      expect(
+        rules.firstWhere(
+          (r) => (r['inboundTag'] as List?)?.contains('exit-doh') ?? false,
+        )['outboundTag'],
+        'exit',
+      );
       expect(
         rules.any(
           (r) =>
@@ -1747,8 +1762,7 @@ void main() {
       final rules = (c['routing']['rules'] as List).cast<Map>();
       expect(rules.firstWhere((r) => r['balancerTag'] != null)['inboundTag'], [
         'chain-in',
-        'remote-dns',
-      ]);
+      ]); // the location shield's DoH leaves through the exit, not the connection
       expect(rules.last['outboundTag'], 'exit');
       dump('warp_chain_best', c);
     });
@@ -2185,5 +2199,112 @@ void main() {
     );
     expect(socks['user'], 'u');
     expect(socks['pass'], 'p');
+  });
+
+  group('Location shield', () {
+    List<Map> rulesOf(Map c) => (c['routing']['rules'] as List).cast<Map>();
+    List<Map> dnsServersOf(Map c) =>
+        (c['dns']['servers'] as List).whereType<Map>().toList();
+
+    test('off: the remote DNS and the bypass rules stay on the connection', () async {
+      final c = (await builder(everything, {
+        ...everythingDevice,
+        'exit': {'node': 'psiphon', 'region': 'DE'},
+        'privacy': {'shield': false},
+      }).build(ConnectionMode.worker)).config;
+      final servers = dnsServersOf(c).where((d) => d['tag'] != null).toList();
+      expect(servers.first['tag'], 'remote-dns');
+      expect(
+        rulesOf(c)
+            .firstWhere(
+              (r) => (r['inboundTag'] as List?)?.contains('remote-dns') ?? false,
+            )['balancerTag'],
+        'all-proxies',
+      );
+      // The Iran sites stay direct.
+      expect(
+        rulesOf(c).firstWhere(
+          (r) => (r['domain'] as List?)?.contains('geosite:ir') ?? false,
+        )['outboundTag'],
+        'direct',
+      );
+      expect(
+        rulesOf(c).any(
+          (r) => (r['inboundTag'] as List?)?.contains('exit-doh') ?? false,
+        ),
+        isFalse,
+      );
+    });
+
+    test('strict: the bypassed sites leave through the exit, private stays direct', () async {
+      final c = (await builder(everything, {
+        ...everythingDevice,
+        'exit': {'node': 'psiphon', 'region': 'DE'},
+        'privacy': {'shieldStrict': true},
+      }).build(ConnectionMode.worker)).config;
+      final rules = rulesOf(c);
+      final irRule = rules.firstWhere(
+        (r) => (r['domain'] as List?)?.contains('geosite:ir') ?? false,
+      );
+      expect(irRule['outboundTag'], 'exit');
+      // The local network stays direct, the Iran geoip leaves through the exit.
+      final privateDomain = rules.firstWhere(
+        (r) => (r['domain'] as List?)?.contains('geosite:private') ?? false,
+      );
+      expect(privateDomain['outboundTag'], 'direct');
+      final irIpRule = rules.firstWhere(
+        (r) => (r['ip'] as List?)?.contains('geoip:ir') ?? false,
+      );
+      expect(irIpRule['outboundTag'], 'exit');
+      final privateIp = rules.firstWhere(
+        (r) => (r['ip'] as List?)?.contains('geoip:private') ?? false,
+      );
+      expect(privateIp['outboundTag'], 'direct');
+      dump('worker_psiphon_strict', c);
+    });
+
+    test('without an exit the shield is inert (the Psiphon type already is the tunnel)', () async {
+      final c = (await builder(everything, {
+        ...everythingDevice,
+        'connection': {'type': 'psiphon'},
+      }).build(ConnectionMode.psiphon)).config;
+      final servers = dnsServersOf(c).where((d) => d['tag'] != null).toList();
+      expect(servers.first['tag'], 'remote-dns');
+      expect(
+        rulesOf(c).any(
+          (r) => (r['inboundTag'] as List?)?.contains('exit-doh') ?? false,
+        ),
+        isFalse,
+      );
+    });
+
+    test('a DoH remote DNS is kept for the exit when it is an IP, else Cloudflare', () async {
+      final c = (await builder(
+        {
+          ...everything,
+          'general': {
+            ...everything['general'] as Map,
+            'remoteDns': '8.8.8.8',
+          },
+        },
+        {...everythingDevice, 'exit': {'node': 'psiphon', 'region': 'DE'}},
+      ).build(ConnectionMode.worker)).config;
+      expect(
+        dnsServersOf(c).firstWhere((d) => d['tag'] == 'exit-doh')['address'],
+        'https://8.8.8.8/dns-query',
+      );
+      final domainDoh = (await builder(everything, {
+        ...everythingDevice,
+        'exit': {'node': 'psiphon', 'region': 'DE'},
+      }).build(ConnectionMode.worker)).config;
+      // everything's remote DNS is the default (1.1.1.1): an IP DoH. A domain DoH falls
+      // back to Cloudflare's IP form, since no bootstrap is available through the exit.
+      expect(
+        dnsServersOf(domainDoh).firstWhere(
+          (d) => d['tag'] == 'exit-doh',
+        )['address'],
+        'https://1.1.1.1/dns-query',
+      );
+    });
   });
 }
