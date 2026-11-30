@@ -130,9 +130,6 @@ class Win32Window {
   static constexpr UINT kTrayCommandOpen = 1;
   static constexpr UINT kTrayCommandExit = 2;
   static constexpr UINT_PTR kExitWatchdogTimer = 1;
-
-  // Explorer broadcasts this after a restart: the tray icon must be re-added.
-  static const UINT kTaskbarCreatedMsg;
 };
 
 #endif  // RUNNER_WIN32_WINDOW_H_

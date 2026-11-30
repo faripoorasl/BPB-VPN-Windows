@@ -30,8 +30,9 @@ constexpr const wchar_t kGetPreferredBrightnessRegValue[] = L"AppsUseLightTheme"
 constexpr UINT kTrayCallbackMsg = WM_APP + 2;
 
 // Explorer broadcasts this registered message after restarting itself; the tray
-// icon is lost with it and has to be re-added.
-const UINT Win32Window::kTaskbarCreatedMsg = RegisterWindowMessageW(L"TaskbarCreated");
+// icon is lost with it and has to be re-added. A runtime value, so the message
+// loop compares it in an if before the switch (it cannot be a case label).
+const UINT kTaskbarCreatedMsg = RegisterWindowMessageW(L"TaskbarCreated");
 
 // The number of Win32Window objects that currently exist.
 static int g_active_window_count = 0;
@@ -185,6 +186,13 @@ Win32Window::MessageHandler(HWND hwnd,
                             UINT const message,
                             WPARAM const wparam,
                             LPARAM const lparam) noexcept {
+  // Explorer restarted: re-add the tray icon it dropped.
+  if (message == kTaskbarCreatedMsg) {
+    tray_added_ = false;
+    AddTrayIcon();
+    return 0;
+  }
+
   switch (message) {
     case WM_DESTROY:
       window_handle_ = nullptr;
@@ -231,11 +239,6 @@ Win32Window::MessageHandler(HWND hwnd,
         return 0;
       }
       break;
-
-    case kTaskbarCreatedMsg:
-      tray_added_ = false;
-      AddTrayIcon();
-      return 0;
 
     case WM_DPICHANGED: {
       auto newRectSize = reinterpret_cast<RECT*>(lparam);
