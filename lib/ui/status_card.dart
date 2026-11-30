@@ -7,6 +7,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import '../models/settings.dart';
 import '../services/vpn_channel.dart';
 import '../state/app_state.dart';
+import 'flagged_text.dart';
 import 'format.dart';
 import 'theme.dart';
 
@@ -16,7 +17,7 @@ const _green = Color(0xFF1FA463);
 
 // Layout constants: the power button is positioned from these.
 const _pad = 24.0;
-const _rowHeight = 124.0;
+const _rowHeight = 108.0;
 const _button = 116.0;
 
 /// Home status card: state, power button, duration, ping and exit IPs (the connection's
@@ -180,7 +181,9 @@ class _Metrics extends StatelessWidget {
       final text = ips == null
           ? (state.loadingIps ? '…' : '—')
           : info ?? (state.loadingIps ? '…' : 'Unavailable');
-      return Text(text, maxLines: 1, overflow: TextOverflow.ellipsis);
+      // The exit/local ip strings start with a flag emoji: draw it with the
+      // bundled flag font (Windows has no flag glyphs in its system fonts).
+      return FlaggedText(text, maxLines: 1, overflow: TextOverflow.ellipsis);
     }
 
     final refreshIps = state.refreshMyIps;
@@ -255,7 +258,7 @@ class _Metrics extends StatelessWidget {
     metrics.add(lan);
 
     return Column(
-      spacing: 10,
+      spacing: 8,
       children: [
         for (var i = 0; i < metrics.length; i++) ...[metrics[i]],
       ],
@@ -329,7 +332,7 @@ class _Metric extends StatelessWidget {
       ],
     );
     final padded = Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
+      padding: const EdgeInsets.symmetric(vertical: 1),
       child: content,
     );
     if (onTap == null) return padded;

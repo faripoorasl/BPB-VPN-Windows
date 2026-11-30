@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import 'flagged_text.dart';
 import 'theme.dart';
 
 /// Chip showing the selected value; tapping opens a menu with the selected item highlighted.
@@ -82,13 +83,13 @@ class ChipMenu<T> extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(label(v), overflow: TextOverflow.ellipsis),
+                            FlaggedText(label(v), overflow: TextOverflow.ellipsis),
                             const SizedBox(height: 4),
                             Wrap(spacing: 4, runSpacing: 4, children: [for (final tag in tags) badge(context, tag)]),
                           ],
                         ),
                       ),
-                      _ => Text(label(v), overflow: TextOverflow.ellipsis),
+                      _ => FlaggedText(label(v), overflow: TextOverflow.ellipsis),
                     },
                   ),
                   if (badges?.call(v) case final tags?)
@@ -109,7 +110,7 @@ class ChipMenu<T> extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(label(selected), style: theme.textTheme.labelLarge),
+                FlaggedText(label(selected), style: theme.textTheme.labelLarge),
                 for (final (i, tag) in selectedBadges.indexed) ...[
                   SizedBox(width: i == 0 ? 6 : 4),
                   badge(context, tag),

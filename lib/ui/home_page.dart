@@ -69,23 +69,35 @@ class HomePage extends StatelessWidget {
       ),
       body: SafeArea(
         bottom: false,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.only(bottom: 16),
-          child: Column(
-            children: [
-              if (state.needsReconnect) const _ReconnectBanner(),
-              const _WorkerUpdateBanner(),
-              const SizedBox(height: 16),
-              const ConnectionCard(),
-              const SizedBox(height: 16),
-              const StatusCard(),
-              const SizedBox(height: 16),
-              const _TrafficRow(),
-              const SizedBox(height: 16),
-              // Worker requests only matter for the types that use the worker (Worker).
-              if (state.worker != null && state.mode.needsWorker)
-                const _UsageCard(),
-            ],
+        // The home page must fit the window with no scrolling: everything is laid
+        // out at natural size in the window's width, and when a transient banner or
+        // the usage card pushes it past the window height, the whole content scales
+        // down instead of scrolling. The settings, log and config pages scroll as
+        // they did.
+        child: LayoutBuilder(
+          builder: (context, constraints) => FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: AlignmentDirectional.topCenter,
+            child: SizedBox(
+              width: constraints.maxWidth,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (state.needsReconnect) const _ReconnectBanner(),
+                  const _WorkerUpdateBanner(),
+                  const SizedBox(height: 12),
+                  const ConnectionCard(),
+                  const SizedBox(height: 12),
+                  const StatusCard(),
+                  const SizedBox(height: 12),
+                  const _TrafficRow(),
+                  const SizedBox(height: 12),
+                  // Worker requests only matter for the types that use the worker (Worker).
+                  if (state.worker != null && state.mode.needsWorker)
+                    const _UsageCard(),
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -257,10 +269,10 @@ class _TrafficCard extends StatelessWidget {
       color: theme.colorScheme.surfaceContainer,
       elevation: 0,
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 20),
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 20),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: 6,
+          spacing: 4,
           children: [
             Row(
               spacing: 6,
@@ -317,7 +329,7 @@ class _InfoCard extends StatelessWidget {
       color: theme.colorScheme.surfaceContainer,
       elevation: 0,
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 24),
+        padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 24),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -349,7 +361,7 @@ class _InfoCard extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: children,

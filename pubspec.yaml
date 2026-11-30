@@ -2,7 +2,7 @@ name: bpb
 description: "Cross-platform VPN client."
 publish_to: "none"
 
-version: 1.4.4+17
+version: 1.4.5+18
 
 environment:
   sdk: ^3.13.5
@@ -44,3 +44,8 @@ flutter:
     - family: Baloo
       fonts:
         - asset: assets/fonts/Baloo2-VariableFont_wght.ttf
+    # Flags only (a subset of Noto Color Emoji, CBDT bitmaps): Windows has no flag
+    # glyphs in any system font, so 🇩🇪 would draw as the letters "DE" without this.
+    - family: Noto Color Emoji Flags
+      fonts:
+        - asset: assets/fonts/NotoColorEmojiFlags.ttf

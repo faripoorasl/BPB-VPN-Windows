@@ -8,7 +8,7 @@
 // The app's fixed window size, the same on every machine (the layout mirrors the phone UI).
 static const wchar_t kWindowTitle[] = L"BPB VPN";
 static const int kWindowWidth = 420;
-static const int kWindowHeight = 760;
+static const int kWindowHeight = 840;
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
