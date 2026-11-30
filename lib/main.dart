@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'services/windows/shell_channel.dart';
 import 'state/app_state.dart';
 import 'ui/home_page.dart';
 import 'ui/setup_wizard.dart';
@@ -9,6 +10,8 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final state = AppState();
   await state.init();
+  // The tray menu's Exit (Windows) disconnects and quits through this channel.
+  ShellChannel.init(state);
   runApp(BpbApp(state: state));
 }
 

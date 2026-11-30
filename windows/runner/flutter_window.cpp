@@ -1,5 +1,9 @@
 #include "flutter_window.h"
 
+#include <flutter/encodable_value.h>
+#include <flutter/method_channel.h>
+#include <flutter/standard_method_codec.h>
+
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -27,9 +31,11 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
-  flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
-  });
+  if (!start_hidden_) {
+    flutter_controller_->engine()->SetNextFrameCallback([&]() {
+      this->Show();
+    });
+  }
 
   // Flutter can complete the first frame before the "show window" callback is
   // registered. The following call ensures a frame is pending to ensure the
@@ -45,6 +51,19 @@ void FlutterWindow::OnDestroy() {
   }
 
   Win32Window::OnDestroy();
+}
+
+void FlutterWindow::OnTrayExitRequested() {
+  if (!flutter_controller_) {
+    return;  // The watchdog timer in Win32Window quits anyway.
+  }
+  // Asks the Dart side to disconnect (restoring the system routes/proxy and
+  // stopping the service) and exit. The "bpb/shell" channel's handler is set in
+  // lib/services/windows/shell_channel.dart.
+  flutter::MethodChannel<flutter::EncodableValue> channel(
+      flutter_controller_->engine()->messenger(), "bpb/shell",
+      &flutter::StandardMethodCodec::GetInstance());
+  channel.InvokeMethod("exitRequested", nullptr);
 }
 
 LRESULT

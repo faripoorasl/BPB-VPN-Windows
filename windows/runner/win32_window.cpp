@@ -26,6 +26,13 @@ constexpr const wchar_t kGetPreferredBrightnessRegKey[] =
   L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
 constexpr const wchar_t kGetPreferredBrightnessRegValue[] = L"AppsUseLightTheme";
 
+// The tray icon's callback: lparam carries the mouse message over the icon.
+constexpr UINT kTrayCallbackMsg = WM_APP + 2;
+
+// Explorer broadcasts this registered message after restarting itself; the tray
+// icon is lost with it and has to be re-added.
+const UINT Win32Window::kTaskbarCreatedMsg = RegisterWindowMessageW(L"TaskbarCreated");
+
 // The number of Win32Window objects that currently exist.
 static int g_active_window_count = 0;
 
@@ -187,6 +194,49 @@ Win32Window::MessageHandler(HWND hwnd,
       }
       return 0;
 
+    // Closing (the X button) and minimizing keep the app running in the tray;
+    // only the tray menu's Exit ends the process.
+    case WM_CLOSE:
+      HideToTray();
+      return 0;
+
+    case WM_SYSCOMMAND:
+      if ((wparam & 0xfff0) == SC_MINIMIZE) {
+        HideToTray();
+        return 0;
+      }
+      break;
+
+    case kTrayCallbackMsg:
+      switch (LOWORD(lparam)) {
+        case WM_LBUTTONUP:
+        case WM_LBUTTONDBLCLK:
+          ShowFromTray();
+          return 0;
+        case WM_RBUTTONUP:
+        case WM_CONTEXTMENU:
+          ShowTrayMenu();
+          return 0;
+      }
+      break;
+
+    case WM_TIMER:
+      // Flutter never answered the Exit (the engine may be wedged): quit as-is;
+      // the job object kills the service and the tunnel cores with the process.
+      if (wparam == kExitWatchdogTimer) {
+        KillTimer(hwnd, kExitWatchdogTimer);
+        if (window_handle_) {
+          DestroyWindow(window_handle_);
+        }
+        return 0;
+      }
+      break;
+
+    case kTaskbarCreatedMsg:
+      tray_added_ = false;
+      AddTrayIcon();
+      return 0;
+
     case WM_DPICHANGED: {
       auto newRectSize = reinterpret_cast<RECT*>(lparam);
       LONG newWidth = newRectSize->right - newRectSize->left;
@@ -276,13 +326,103 @@ void Win32Window::SetFixedSize(bool fixed_size) {
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
 }
 
+void Win32Window::EnableTrayIcon() {
+  AddTrayIcon();
+}
+
+void Win32Window::AddTrayIcon() {
+  if (!window_handle_ || tray_added_) {
+    return;
+  }
+  NOTIFYICONDATAW nid{};
+  nid.cbSize = sizeof(nid);
+  nid.hWnd = window_handle_;
+  nid.uID = 1;
+  nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+  nid.uCallbackMessage = kTrayCallbackMsg;
+  nid.hIcon = LoadIcon(GetModuleHandle(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
+  wcscpy_s(nid.szTip, L"BPB VPN");
+  // Windows starts new tray icons in the hidden icons area by default, which is
+  // where this app's icon belongs; the user can promote it next to the clock.
+  if (Shell_NotifyIconW(NIM_ADD, &nid)) {
+    tray_ = nid;
+    tray_added_ = true;
+  }
+}
+
+void Win32Window::RemoveTrayIcon() {
+  if (tray_added_) {
+    Shell_NotifyIconW(NIM_DELETE, &tray_);
+    tray_added_ = false;
+  }
+}
+
+void Win32Window::HideToTray() {
+  if (window_handle_) {
+    ShowWindow(window_handle_, SW_HIDE);
+  }
+}
+
+void Win32Window::ShowFromTray() {
+  if (!window_handle_) {
+    return;
+  }
+  ShowWindow(window_handle_, SW_RESTORE);
+  SetForegroundWindow(window_handle_);
+}
+
+void Win32Window::ShowTrayMenu() {
+  if (!window_handle_) {
+    return;
+  }
+  POINT point;
+  GetCursorPos(&point);
+  HMENU menu = CreatePopupMenu();
+  if (!menu) {
+    return;
+  }
+  AppendMenuW(menu, MF_STRING, kTrayCommandOpen, L"Open");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, kTrayCommandExit, L"Exit");
+  // The menu must go away when focus is lost (the classic tray menu quirk).
+  SetForegroundWindow(window_handle_);
+  const int command = TrackPopupMenu(
+      menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, point.x, point.y, 0,
+      window_handle_, nullptr);
+  PostMessageW(window_handle_, WM_NULL, 0, 0);
+  DestroyMenu(menu);
+  if (command == kTrayCommandOpen) {
+    ShowFromTray();
+  } else if (command == kTrayCommandExit) {
+    RequestTrayExit();
+  }
+}
+
+void Win32Window::RequestTrayExit() {
+  if (exiting_) {
+    return;
+  }
+  exiting_ = true;
+  RemoveTrayIcon();
+  // Give the app a moment to disconnect and quit; the timer quits otherwise.
+  SetTimer(window_handle_, kExitWatchdogTimer, 4000, nullptr);
+  OnTrayExitRequested();
+}
+
+void Win32Window::OnTrayExitRequested() {
+  // The base class has nothing to ask; the watchdog timer ends the process.
+}
+
 bool Win32Window::OnCreate() {
   // No-op; provided for subclasses.
   return true;
 }
 
 void Win32Window::OnDestroy() {
-  // No-op; provided for subclasses.
+  RemoveTrayIcon();
+  if (window_handle_) {
+    KillTimer(window_handle_, kExitWatchdogTimer);
+  }
 }
 
 void Win32Window::UpdateTheme(HWND const window) {

@@ -15,12 +15,17 @@ class FlutterWindow : public Win32Window {
   explicit FlutterWindow(const flutter::DartProject& project);
   virtual ~FlutterWindow();
 
+  // Auto-start launches with --background: skip the first-frame Show, the window
+  // lives in the tray until the user opens it.
+  void SetStartHidden(bool start_hidden) { start_hidden_ = start_hidden; }
+
  protected:
   // Win32Window:
   bool OnCreate() override;
   void OnDestroy() override;
   LRESULT MessageHandler(HWND window, UINT const message, WPARAM const wparam,
                          LPARAM const lparam) noexcept override;
+  void OnTrayExitRequested() override;
 
  private:
   // The project to run.
@@ -28,6 +33,9 @@ class FlutterWindow : public Win32Window {
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+
+  // Start without showing the window (the tray icon opens it).
+  bool start_hidden_ = false;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

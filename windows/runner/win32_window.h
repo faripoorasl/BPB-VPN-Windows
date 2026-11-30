@@ -2,6 +2,7 @@
 #define RUNNER_WIN32_WINDOW_H_
 
 #include <windows.h>
+#include <shellapi.h>
 
 #include <functional>
 #include <memory>
@@ -58,6 +59,10 @@ class Win32Window {
   // Return a RECT representing the bounds of the current client area.
   RECT GetClientArea();
 
+  // Shows the tray (notification area) icon. Closing and minimizing the window
+  // hide it to the tray instead of quitting; the tray menu's Exit is the way out.
+  void EnableTrayIcon();
+
  protected:
   // Processes and route salient window messages for mouse handling,
   // size change and DPI. Delegates handling of these to member overloads that
@@ -73,6 +78,11 @@ class Win32Window {
 
   // Called when Destroy is called.
   virtual void OnDestroy();
+
+  // The tray menu's Exit was chosen. The base already removed the tray icon and
+  // starts a watchdog that quits anyway; the subclass asks the app (Flutter) to
+  // disconnect and exit cleanly.
+  virtual void OnTrayExitRequested();
 
  private:
   friend class WindowClassRegistrar;
@@ -93,6 +103,13 @@ class Win32Window {
   // Update the window frame's theme to match the system theme.
   static void UpdateTheme(HWND const window);
 
+  void AddTrayIcon();
+  void RemoveTrayIcon();
+  void HideToTray();
+  void ShowFromTray();
+  void ShowTrayMenu();
+  void RequestTrayExit();
+
   bool quit_on_close_ = false;
 
   // The window keeps its fixed size (no user resizing).
@@ -103,6 +120,19 @@ class Win32Window {
 
   // window handle for hosted content.
   HWND child_content_ = nullptr;
+
+  // The tray icon (hidden icons area, next to the clock) and its state.
+  NOTIFYICONDATAW tray_{};
+  bool tray_added_ = false;
+  bool exiting_ = false;
+
+  // Tray menu commands and the "Flutter never answered Exit" watchdog timer id.
+  static constexpr UINT kTrayCommandOpen = 1;
+  static constexpr UINT kTrayCommandExit = 2;
+  static constexpr UINT_PTR kExitWatchdogTimer = 1;
+
+  // Explorer broadcasts this after a restart: the tray icon must be re-added.
+  static const UINT kTaskbarCreatedMsg;
 };
 
 #endif  // RUNNER_WIN32_WINDOW_H_

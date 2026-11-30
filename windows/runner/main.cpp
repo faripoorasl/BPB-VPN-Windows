@@ -10,6 +10,22 @@ static const wchar_t kWindowTitle[] = L"BPB VPN";
 static const int kWindowWidth = 420;
 static const int kWindowHeight = 840;
 
+// All the app's child processes (the BPB core service and the tunnel cores it spawns)
+// die with the app, even on a hard exit: the job's kill-on-close flag ends them when
+// the runner's process goes away. The handle is intentionally never closed.
+void EnterKillChildrenJob() {
+  HANDLE job = ::CreateJobObjectW(nullptr, nullptr);
+  if (!job) {
+    return;
+  }
+  JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+  limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+  if (::SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits,
+                                sizeof(limits))) {
+    ::AssignProcessToJobObject(job, ::GetCurrentProcess());
+  }
+}
+
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
   // Attach to console when present (e.g., 'flutter run') or create a
@@ -38,9 +54,23 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
 
+  // Auto-start launches with --background: the window stays hidden in the tray and
+  // nothing connects (the app never auto-connects).
+  bool start_hidden = false;
+  for (const auto& arg : command_line_arguments) {
+    if (arg == "--background") {
+      start_hidden = true;
+    }
+  }
+
+  EnterKillChildrenJob();
+
+  flutter::DartProject project(L"data");
+
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
   FlutterWindow window(project);
+  window.SetStartHidden(start_hidden);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(kWindowWidth, kWindowHeight);
   if (!window.Create(kWindowTitle, origin, size)) {
@@ -49,6 +79,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   window.SetQuitOnClose(true);
   // The window keeps its size: no resize grips, no maximize.
   window.SetFixedSize(true);
+  // The tray icon next to the clock: open / exit while the window is hidden.
+  window.EnableTrayIcon();
 
   ::MSG msg;
   while (::GetMessage(&msg, nullptr, 0, 0)) {

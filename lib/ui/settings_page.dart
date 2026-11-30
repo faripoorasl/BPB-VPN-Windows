@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -203,6 +204,20 @@ class SettingsPage extends StatelessWidget {
                       )
                     : const SizedBox.shrink(),
               ),
+              // Windows only: the runner keeps an HKCU Run entry (AppState.setAutoStart)
+              // and the runner itself lives in the tray.
+              if (Platform.isWindows)
+                SwitchListTile(
+                  secondary: const Icon(Symbols.restart_alt_rounded),
+                  title: const Text('Start with Windows'),
+                  subtitle: const Text(
+                    'Runs in the background without connecting; restore it '
+                    'from the tray icon, exit from its menu',
+                  ),
+                  value: AppScope.of(context).device.autoStart,
+                  onChanged: (v) =>
+                      AppScope.of(context).setAutoStart(v),
+                ),
               const IntPref(
                 'device.mtu',
                 'VPN MTU',

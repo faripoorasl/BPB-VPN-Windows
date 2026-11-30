@@ -1228,6 +1228,10 @@ class DeviceSettings {
   /// The setup wizard was finished (whatever it skipped).
   final bool setupDone;
 
+  /// Windows only: an HKCU Run entry launches the app with --background at logon
+  /// (hidden in the tray, nothing connects). See AppState.setAutoStart.
+  final bool autoStart;
+
   /// The location-trace mask, applied while connected in VPN mode (bpbcore privacy.go):
   /// the reported Windows time zone switches to [privacyTimezoneZone] and Windows
   /// Location Services are turned off, both restored on disconnect.
@@ -1276,6 +1280,7 @@ class DeviceSettings {
     this.themeMode = 'system',
     this.deployment = '',
     this.setupDone = false,
+    this.autoStart = false,
     this.privacyTimezone = false,
     this.privacyTimezoneZone = 'UTC',
     this.privacyLocation = false,
@@ -1346,6 +1351,7 @@ class DeviceSettings {
       themeMode: _str(theme['mode'], d.themeMode),
       deployment: _str(j['deployment'], d.deployment),
       setupDone: _bool(j['setupDone'], d.setupDone),
+      autoStart: _bool(j['autoStart'], d.autoStart),
       privacyTimezone: _bool(privacy['timezone'], d.privacyTimezone),
       privacyTimezoneZone: privacyTimezones.containsKey(
         privacy['timezoneZone'],
@@ -1388,6 +1394,7 @@ class DeviceSettings {
     'theme': {'color': themeColor, 'mode': themeMode},
     'deployment': deployment,
     'setupDone': setupDone,
+    'autoStart': autoStart,
     'privacy': {
       'timezone': privacyTimezone,
       'timezoneZone': privacyTimezoneZone,

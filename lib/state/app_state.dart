@@ -288,6 +288,42 @@ class AppState extends ChangeNotifier {
 
   void setAppMode(AppMode value) => write('device.appMode', value.name);
 
+  /// Windows' "Start with Windows" switch: stores the choice and maintains the
+  /// HKCU Run entry, which launches the app with --background (hidden in the tray,
+  /// nothing connects). Plain reg.exe writes; no admin rights, per-user only.
+  Future<void> setAutoStart(bool value) async {
+    if (!Platform.isWindows || device.autoStart == value) return;
+    _setDevice(device.updated('autoStart', value), reconnect: false);
+    const runKey = r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run';
+    try {
+      if (value) {
+        await Process.run('reg', [
+          'add',
+          runKey,
+          '/v',
+          'BPB-VPN',
+          '/t',
+          'REG_SZ',
+          '/d',
+          '"${Platform.resolvedExecutable}" --background',
+          '/f',
+        ]);
+      } else {
+        await Process.run('reg', [
+          'delete',
+          runKey,
+          '/v',
+          'BPB-VPN',
+          '/f',
+        ]);
+      }
+    } catch (_) {
+      // The registry write failed (policy, antivirus): don't store a lie.
+      _setDevice(device.updated('autoStart', !value), reconnect: false);
+    }
+  }
+
+
   /// The exit node in use with the current type (chosen per type; Serverless has no chain proxy).
   ExitNode get exitNode =>
       XrayConfigBuilder.exitFor(mode, device, profile.chains);
