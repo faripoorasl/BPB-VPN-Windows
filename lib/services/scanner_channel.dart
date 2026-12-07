@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:bpb/services/windows/windows_vpn.dart';
@@ -115,6 +116,55 @@ class ScannerChannel {
   static Future<void> pause() => _call('scannerPause');
   static Future<void> resume() => _call('scannerResume');
   static Future<void> stop() => _call('scannerStop');
+
+  /// Runs one scan ([options], shaped like the Cloudflare scanner page's) and waits for its
+  /// answer: true when it reported a working endpoint, false when it finished without one,
+  /// null when the scanner could not run or stayed silent past [timeout] — "unknown", so the
+  /// caller keeps whatever it has. Used to probe whether MASQUE's H3 transport answers before
+  /// spending a connect attempt on it.
+  static Future<bool?> probe({
+    required Map<String, dynamic> options,
+    Duration timeout = const Duration(seconds: 25),
+  }) async {
+    if (!isSupported) return null;
+    StreamSubscription<ScannerEvent>? sub;
+    final answer = Completer<bool?>();
+    final watchdog = Timer(timeout, () {
+      if (!answer.isCompleted) answer.complete(null);
+    });
+    sub = events.listen(
+      (event) {
+        if (answer.isCompleted) return;
+        switch (event.type) {
+          case 'done' || 'stopped':
+            answer.complete(event.results.isNotEmpty);
+          case 'error':
+            answer.complete(null);
+          case 'progress':
+            if (event.results.isNotEmpty) answer.complete(true);
+        }
+      },
+      onError: (Object _) {
+        if (!answer.isCompleted) answer.complete(null);
+      },
+    );
+    try {
+      await start(options);
+    } catch (_) {
+      watchdog.cancel();
+      await sub.cancel();
+      return null;
+    }
+    final result = await answer.future;
+    watchdog.cancel();
+    await sub.cancel();
+    try {
+      await stop();
+    } catch (_) {
+      // The scan already answered; a failed stop must not shadow its result.
+    }
+    return result;
+  }
 
   static Future<void> _call(String method) async {
     _requirePlatform();

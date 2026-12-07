@@ -144,6 +144,15 @@ class _StatusCardState extends State<StatusCard> {
                                 ],
                               ),
                             ],
+                            if (state.masqueTransportNote != null) ...[
+                              const SizedBox(height: 6),
+                              Text(
+                                state.masqueTransportNote!,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: muted,
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),

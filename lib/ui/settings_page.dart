@@ -409,6 +409,16 @@ class SettingsPage extends StatelessWidget {
                 'h2': 'H2 · TCP',
                 'h3': 'H3 · QUIC',
               }, icon: Symbols.swap_horiz_rounded),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Text(
+                  'H3 rides on QUIC/UDP: networks that drop UDP (common on '
+                  'Iranian ISPs) cannot connect with it. H2 rides on TCP + TLS '
+                  'and looks like normal web traffic. Before connecting, the '
+                  'app probes H3 and falls back to H2 when QUIC gets no answer.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
               if (p.masque.transport == 'h2')
                 const ChoicePref(
                   'masque.tlsFingerprint',

@@ -20,6 +20,7 @@ import '../services/mitm_ca.dart';
 import '../services/cloudflare_client.dart';
 import '../services/my_ip.dart';
 import '../services/net_errors.dart';
+import '../services/scanner_channel.dart';
 import '../services/tor_bridges.dart';
 import '../services/updates.dart';
 import '../services/vpn_channel.dart';
@@ -135,6 +136,10 @@ class AppState extends ChangeNotifier {
 
   /// What the Psiphon / Tor exit is doing (progress while connecting, or reconnecting).
   String? exitDetail;
+
+  /// Set when a MASQUE connect found its H3 transport dead (UDP blocked) and switched the
+  /// stored Transport to H2 before connecting: shown on the status card until it changes.
+  String? masqueTransportNote;
 
   /// The setup wizard is installing or showing its last page: keep it on screen even
   /// though a worker now exists.
@@ -683,6 +688,7 @@ class AppState extends ChangeNotifier {
   Future<void> connect() async {
     if (isBusy) return;
     error = null;
+    masqueTransportNote = null;
     status = VpnStatus.connecting;
     notifyListeners();
     try {
@@ -697,6 +703,21 @@ class AppState extends ChangeNotifier {
       if (mode == ConnectionMode.masque &&
           (masque.account == null || masque.endpoints.isEmpty)) {
         await renewMasqueAccount();
+      }
+      // H3 rides on QUIC/UDP, which many networks drop whole: probe an endpoint through the
+      // scanner's real MASQUE H3 handshake first, and fall back to H2 (TCP + TLS) when it
+      // gets no answer, so the connect attempt is never spent on a transport that is blocked.
+      if (mode == ConnectionMode.masque && profile.masque.transport == 'h3') {
+        final h3Answers = await probeMasqueH3();
+        if (h3Answers == false) {
+          write('masque.transport', 'h2');
+          // The write marks the profile changed-while-connected, but the connect that is
+          // starting right now already builds with the new transport.
+          needsReconnect = false;
+          masqueTransportNote =
+              'H3 (QUIC) got no answer on this network — Transport switched to H2 (TCP).';
+          notifyListeners();
+        }
       }
       if (mode == ConnectionMode.serverless &&
           serverlessMode == ServerlessMode.domainFronting &&
@@ -861,6 +882,51 @@ class AppState extends ChangeNotifier {
     } finally {
       renewingMasque = false;
       notifyListeners();
+    }
+  }
+
+  /// One scanner probe of a stored endpoint with the real MASQUE H3 handshake: true when it
+  /// answered, false when it finished with no working endpoint, null when the scanner could
+  /// not run (unsupported, busy, no account) — "unknown", so the caller keeps the configured
+  /// transport.
+  Future<bool?> probeMasqueH3() async {
+    if (!ScannerChannel.isSupported) return null;
+    final endpoints = profile.masque.endpoints;
+    // Prefer an IPv4 endpoint: IPv6 rarely exists on the networks where QUIC is blocked.
+    final endpoint = endpoints.firstWhere(
+      (e) => !Uri.http(e).host.contains(':'),
+      orElse: () => endpoints.firstOrNull ?? '',
+    );
+    if (endpoint.isEmpty) return null;
+    try {
+      final uri = Uri.http(endpoint);
+      final host = uri.host;
+      final port = uri.port == 0 ? 443 : uri.port;
+      final v6 = host.contains(':');
+      final sni = builder.scannerDomain(masque: true);
+      final outbound = builder.scannerOutbound(
+        protocol: 'masque-h3',
+        mode: 'normal',
+        domain: sni,
+        port: port,
+      );
+      return await ScannerChannel.probe(options: {
+        'protocol': 'masque-h3',
+        'mode': 'normal',
+        'sni': sni,
+        'port': port,
+        'cidrs': ['$host/${v6 ? 128 : 32}'],
+        'enableIpv6': false,
+        'probeCount': 1,
+        'outputCount': 1,
+        'attemptCount': 2,
+        'attemptInterval': 50,
+        'probeInterval': 200,
+        'outbound': outbound,
+        'probeUrl': XrayConfigBuilder.probeUrl,
+      });
+    } catch (_) {
+      return null; // the scanner is a pre-flight, never a reason to fail the connect
     }
   }
 
