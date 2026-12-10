@@ -28,8 +28,8 @@ jobs:
       run:
         shell: bash
     env:
-      TOR_VERSION: 16.0.3
-      TOR_SHA256: b70cabe2b93b5b1fd144466e42afaabe7a1a470228912657b3b5776e9cb7a9f1
+      TOR_VERSION: 16.0.4
+      TOR_SHA256: a604c095282582fb7a466a47c945715f0ea148cbe8bbfe71a070970c702dbbd9
       WINTUN_VERSION: 0.14.1
       WINTUN_DLL_SHA256: e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce
       FLUTTER_VERSION: '3.47.7'

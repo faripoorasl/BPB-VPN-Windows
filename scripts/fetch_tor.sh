@@ -10,16 +10,16 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-VERSION=16.0.3
+VERSION=16.0.4
 BASE="https://dist.torproject.org/torbrowser/$VERSION"
 JNI=../android/app/src/main/jniLibs
 ASSETS=../android/app/src/main/assets
 
 declare -A ABI=([aarch64]=arm64-v8a [armv7]=armeabi-v7a [x86_64]=x86_64)
 declare -A SHA=(
-  [aarch64]=9d052898c39e8aeaa2035df4db205ef7f6afadfd26e606ca42107d1f1f08f5a5
-  [armv7]=07146c3c874e609591832465979d2347e4b9b80542ef720af99241e5acd74783
-  [x86_64]=4a0725397295facb1dca506a89b6c6583a2246300134764850ffd9c1e06e31c1
+  [aarch64]=b2f633359e1484912cd4edf5ea1290aebb0a9f3f1993f4efcf73cb8fe3e9b9b0
+  [armv7]=b4790014395aa1c0c05a01961069bc71b54a3ba6b50684cf4d78d3327d0a753f
+  [x86_64]=012130ae0cdc85ac53447e2b0b27741622a3472406e831ffebf4f4deab0b7e46
 )
 
 TMP=$(mktemp -d)

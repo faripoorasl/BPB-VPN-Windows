@@ -42,10 +42,10 @@ jobs:
       # itself needs the real Tor network and only runs with BPB_TOR_E2E=1.
       - name: Tor bundle (hash-checked)
         run: |
-          TOR_VERSION=16.0.3
+          TOR_VERSION=16.0.4
           file="tor-expert-bundle-linux-x86_64-$TOR_VERSION.tar.gz"
           curl -fsSL -o "$file" "https://dist.torproject.org/torbrowser/$TOR_VERSION/$file"
-          echo "a3fae0d3c263b81ba09e3446bd2af92bc9f8f6edf5bd8f16ab666c6140dc29f7  $file" | sha256sum -c --quiet -
+          echo "a5ac5838df392c793e98170ff86b4de01d85e9ac11a6471e5c8b6b60c83fc6c7  $file" | sha256sum -c --quiet -
           mkdir tor-bundle && tar -xzf "$file" -C tor-bundle
           mkdir -p core/tor
           cp tor-bundle/tor/tor tor-bundle/tor/pluggable_transports/lyrebird core/tor/
