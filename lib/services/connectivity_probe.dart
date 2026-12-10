@@ -18,7 +18,7 @@ class ProbeOutcome {
   /// A path that answered, but only after rejecting the certificate (the
   /// handshake itself completed, so the network path is open).
   factory ProbeOutcome.certRejected(int ms) =>
-      const ProbeOutcome(true, 'OPEN (server answered; handshake not completed)', ms);
+      ProbeOutcome(true, 'OPEN (server answered; handshake not completed)', ms);
 
   factory ProbeOutcome.drop() => const ProbeOutcome(false, 'DROP (silent: no answer)');
 
