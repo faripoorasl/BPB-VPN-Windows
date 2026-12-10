@@ -930,6 +930,156 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  // region connection auto-test (Settings → Diagnostics, v1.4.8)
+
+  bool autoTestRunning = false;
+  final List<AutoTestStep> autoTestSteps = [];
+  String? autoTestSummary;
+
+  /// Tries every plausible MASQUE / WARP configuration in turn — the steps the
+  /// diagnostics pointed at (H3 first since UDP passes where TLS is dropped, H2
+  /// + Fragment to hide the SNI, the rarely-blocked zt-masque name, WARP) —
+  /// keeps the first one that connects, and restores the original settings when
+  /// none does. The user watches each attempt live on the Diagnostics page.
+  Future<void> runConnectionAutoTest() async {
+    if (autoTestRunning || isBusy) return;
+    final candidates = _autoTestCandidates();
+    if (candidates.isEmpty) {
+      autoTestSummary =
+          'Nothing to test: no MASQUE or WARP account is registered yet.';
+      notifyListeners();
+      return;
+    }
+    final original = _snapshot();
+    autoTestRunning = true;
+    autoTestSteps
+      ..clear()
+      ..addAll([for (final c in candidates) AutoTestStep(c.label)]);
+    autoTestSummary = null;
+    notifyListeners();
+    var winner = -1;
+    try {
+      for (var i = 0; i < candidates.length; i++) {
+        final step = autoTestSteps[i]..state = AutoTestStepState.running;
+        notifyListeners();
+        await _ensureDisconnected();
+        _applyAutoTestConfig(candidates[i]);
+        await connect();
+        final ok = await _awaitConnectOutcome(const Duration(seconds: 45));
+        if (ok) {
+          step.state = AutoTestStepState.ok;
+          needsReconnect = false; // the winning config is the connected one
+          winner = i;
+          notifyListeners();
+          break;
+        }
+        step
+          ..state = AutoTestStepState.fail
+          ..error = error ?? 'no connection within the timeout';
+        notifyListeners();
+      }
+      if (winner >= 0) {
+        autoTestSummary =
+            'Connected with "${candidates[winner].label}" — this combination is kept.';
+      } else {
+        await _ensureDisconnected();
+        _restoreAutoTestConfig(original);
+        autoTestSummary = 'No combination connected. Original settings restored — '
+            'keep the mode that works (e.g. Worker / Serverless).';
+      }
+    } finally {
+      autoTestRunning = false;
+      notifyListeners();
+    }
+  }
+
+  List<AutoTestCandidate> _autoTestCandidates() {
+    const zt = 'zt-masque.cloudflareclient.com';
+    final sni = profile.masque.sni;
+    return [
+      if (profile.masque.account != null)
+        AutoTestCandidate(
+          'MASQUE · H3 (QUIC over UDP)',
+          ConnectionMode.masque,
+          transport: 'h3',
+          variant: MasqueVariant.normal,
+        ),
+      if (profile.masque.account != null)
+        AutoTestCandidate(
+          'MASQUE · H2 + Fragment',
+          ConnectionMode.masque,
+          transport: 'h2',
+          variant: MasqueVariant.obfuscated,
+        ),
+      if (profile.masque.account != null && sni != zt)
+        AutoTestCandidate(
+          'MASQUE · H3 + zt-masque SNI',
+          ConnectionMode.masque,
+          transport: 'h3',
+          variant: MasqueVariant.normal,
+          sni: zt,
+        ),
+      if (profile.masque.account != null && sni != zt)
+        AutoTestCandidate(
+          'MASQUE · H2 + Fragment + zt-masque SNI',
+          ConnectionMode.masque,
+          transport: 'h2',
+          variant: MasqueVariant.obfuscated,
+          sni: zt,
+        ),
+      if (profile.warp.account != null)
+        AutoTestCandidate('WARP · WireGuard', ConnectionMode.warp),
+    ];
+  }
+
+  ({ConnectionMode mode, String transport, String sni, MasqueVariant variant})
+      _snapshot() => (
+        mode: mode,
+        transport: profile.masque.transport,
+        sni: profile.masque.sni,
+        variant: masqueVariant,
+      );
+
+  void _applyAutoTestConfig(AutoTestCandidate c) {
+    setMode(c.mode);
+    if (c.transport != null) write('masque.transport', c.transport);
+    if (c.sni != null) write('masque.sni', c.sni);
+    if (c.variant != null) setMasqueVariant(c.variant!);
+  }
+
+  void _restoreAutoTestConfig(
+    ({ConnectionMode mode, String transport, String sni, MasqueVariant variant})
+    snapshot,
+  ) {
+    setMode(snapshot.mode);
+    write('masque.transport', snapshot.transport);
+    write('masque.sni', snapshot.sni);
+    setMasqueVariant(snapshot.variant);
+  }
+
+  /// Waits for the connect attempt to actually finish: connected, or failed
+  /// (disconnected again with the error set), or the timeout passes.
+  Future<bool> _awaitConnectOutcome(Duration timeout) async {
+    final deadline = DateTime.now().add(timeout);
+    while (DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      if (isConnected) return true;
+      if (status == VpnStatus.disconnected && error != null) return false;
+    }
+    return false;
+  }
+
+  Future<void> _ensureDisconnected() async {
+    if (status == VpnStatus.disconnected) return;
+    await disconnect();
+    final deadline = DateTime.now().add(const Duration(seconds: 8));
+    while (status != VpnStatus.disconnected && DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+  }
+
+  // endregion
+
   /// Checks GitHub for a newer release: through the tunnel when connected (release downloads
   /// may be slow or blocked otherwise). Null when this is the latest.
   Future<AppUpdate?> checkForUpdate() async {
@@ -1500,4 +1650,34 @@ class AppScope extends InheritedNotifier<AppState> {
   /// Access without subscribing to rebuilds (for callbacks).
   static AppState read(BuildContext context) =>
       context.getInheritedWidgetOfExactType<AppScope>()!.notifier!;
+}
+
+/// One candidate configuration [AppState.runConnectionAutoTest] tries, in order.
+class AutoTestCandidate {
+  final String label;
+  final ConnectionMode mode;
+
+  /// MASQUE only: the transport to set for this attempt.
+  final String? transport;
+  final MasqueVariant? variant;
+  final String? sni; // null = keep the configured one
+
+  const AutoTestCandidate(
+    this.label,
+    this.mode, {
+    this.transport,
+    this.variant,
+    this.sni,
+  });
+}
+
+enum AutoTestStepState { running, ok, fail }
+
+/// One row of the auto-test report shown on the Diagnostics page.
+class AutoTestStep {
+  final String label;
+  AutoTestStepState state = AutoTestStepState.running;
+  String? error;
+
+  AutoTestStep(this.label);
 }

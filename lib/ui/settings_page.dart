@@ -18,6 +18,7 @@ import '../state/app_state.dart';
 import 'cf_accounts_page.dart';
 import 'chain_proxies_page.dart';
 import 'cloudflare_scanner_page.dart';
+import 'diagnostics_page.dart';
 import 'dns_page.dart';
 import 'donation_page.dart';
 import 'fragments_page.dart';
@@ -758,6 +759,24 @@ class SettingsPage extends StatelessWidget {
                 trailing: const Icon(Symbols.chevron_right_rounded),
                 onTap: () => Navigator.of(context).push(
                   MaterialPageRoute(builder: (_) => const PrivacyCheckPage()),
+                ),
+              ),
+            ],
+          ),
+
+          const SectionHeader('Diagnostics'),
+          SettingsCard(
+            children: [
+              ListTile(
+                leading: const Icon(Symbols.network_check_rounded),
+                title: const Text('Connectivity test'),
+                subtitle: const Text(
+                  'Probe every connection path, measure speed, and try the fix '
+                  'steps automatically',
+                ),
+                trailing: const Icon(Symbols.chevron_right_rounded),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const DiagnosticsPage()),
                 ),
               ),
             ],
