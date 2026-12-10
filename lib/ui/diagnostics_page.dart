@@ -1,15 +1,21 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../services/connectivity_probe.dart';
+import '../services/diag_report.dart';
+import '../services/vpn_channel.dart';
+import '../services/windows/windows_vpn.dart';
+import '../services/xray_config.dart';
 import '../state/app_state.dart';
 import 'prefs.dart';
 
 /// Settings → Diagnostics: the connectivity tests the external diag scripts
 /// ran, moved into the app. It probes the network path of every connection
 /// method (DNS, ISP baseline, the worker, MASQUE's UDP/TLS endpoints, WARP),
-/// and then the auto-test button walks the fix steps automatically — the first
-/// combination that connects is kept.
+/// classifies each failure (DROP / RESET / CLOSED / OPEN), then — v1.4.9 —
+/// builds the full report and lets the user connect with any passing probe:
+/// pressing the connect icon applies that configuration and connects.
 class DiagnosticsPage extends StatefulWidget {
   const DiagnosticsPage({super.key});
 
@@ -17,21 +23,14 @@ class DiagnosticsPage extends StatefulWidget {
   State<DiagnosticsPage> createState() => _DiagnosticsPageState();
 }
 
-class _Line {
-  final bool ok;
-  final String text;
-
-  const _Line(this.ok, this.text);
-}
-
 class _DiagnosticsPageState extends State<DiagnosticsPage> {
   bool _running = false;
-  final Map<String, List<_Line>> _sections = {};
+  final Map<String, List<DiagRecord>> _sections = {};
 
-  void _add(String section, _Line line) {
+  void _add(String section, DiagRecord record) {
     if (!mounted) return; // probes finish after awaits; the page may be closed
     setState(() {
-      _sections.putIfAbsent(section, () => []).add(line);
+      _sections.putIfAbsent(section, () => []).add(record);
     });
   }
 
@@ -48,12 +47,117 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       await _probeMasque();
       await _probeWarp();
     } finally {
-      if (mounted) setState(() => _running = false);
+      if (mounted) {
+        setState(() => _running = false);
+        await _showReport(); // the full report lands as soon as testing ends
+      }
     }
   }
 
+  Future<void> _connectWith(DiagRecord record) async {
+    final plan = record.plan;
+    if (plan == null) return;
+    final state = AppScope.read(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final ok = await state.connectWithPlan(plan);
+    if (!mounted) return;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? 'Connected with "${plan.label}" — these settings are kept.'
+              : '"${plan.label}" did not connect — your previous settings were '
+                  'restored.${state.error == null ? '' : '  Last error: ${state.error}'}',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showReport() async {
+    if (_sections.isEmpty) return;
+    final state = AppScope.read(context);
+    var version = '';
+    try {
+      final info = await VpnChannel.appInfo();
+      version = info.version;
+    } catch (_) {
+      // the report is still worth showing without the version line
+    }
+    final text = DiagReport(
+      appVersion: version,
+      generatedAt: DateTime.now(),
+      sections: _sections,
+      autoTestSteps: [
+        for (final s in state.autoTestSteps)
+          DiagReportStep(
+            s.label,
+            switch (s.state) {
+              AutoTestStepState.running => 'running',
+              AutoTestStepState.ok => 'ok',
+              AutoTestStepState.fail => 'fail',
+            },
+            s.error,
+          ),
+      ],
+      autoTestSummary: state.autoTestSummary,
+    ).build();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Connectivity report'),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640, maxHeight: 480),
+          child: SingleChildScrollView(
+            child: SelectableText(
+              text,
+              style: const TextStyle(
+                fontFamily: 'Consolas',
+                fontFamilyFallback: ['Courier New', 'monospace'],
+                fontSize: 12,
+                height: 1.35,
+              ),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: text));
+              ScaffoldMessenger.of(dialogContext).showSnackBar(
+                const SnackBar(content: Text('Report copied to the clipboard')),
+              );
+            },
+            child: const Text('Copy'),
+          ),
+          TextButton(
+            onPressed: () async {
+              final now = DateTime.now();
+              final saved = await WindowsVpnChannel.saveFile(
+                name: 'bpb-diagnostics-'
+                    '${now.year}-${now.month.toString().padLeft(2, '0')}-'
+                    '${now.day.toString().padLeft(2, '0')}.txt',
+                content: text,
+              );
+              if (saved != null && dialogContext.mounted) {
+                ScaffoldMessenger.of(dialogContext).showSnackBar(
+                  SnackBar(content: Text('Report saved to $saved')),
+                );
+              }
+            },
+            child: const Text('Save as .txt'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _probeDns() async {
-    final state = context.readState();
+    final state = AppScope.read(context);
     const checked = ['speed.cloudflare.com', 'psiphon3.com', 'check.torproject.org'];
     final worker = state.deployments
         .map((e) => e.deployment.customDomain ?? e.deployment.host)
@@ -62,13 +166,13 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     for (final host in hosts) {
       final ips = await ConnectivityProbe.dnsIps(host);
       if (ips.isEmpty) {
-        _add('DNS', _Line(false, '$host: no answer'));
+        _add('DNS', const DiagRecord(false, 'no answer'));
         continue;
       }
       final bogus = ips.where(ConnectivityProbe.isBogusIp).toList();
       _add(
         'DNS',
-        _Line(
+        DiagRecord(
           bogus.isEmpty,
           '$host -> ${ips.join(', ')}${bogus.isEmpty ? '' : '  !! POISONED: $bogus'}',
         ),
@@ -81,45 +185,75 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     _add(
       'Baseline (no VPN)',
       r.ok
-          ? _Line(
+          ? DiagRecord(
               true,
               'TTFB ${r.ttfbMs} ms, ${(r.bytes / 1024).round()} KB -> ${r.mbps} Mbps',
             )
-          : _Line(false, 'FAILED: ${r.error}'),
+          : DiagRecord(false, 'FAILED: ${r.error}'),
     );
   }
 
   Future<void> _probeWorker() async {
-    final state = context.readState();
+    final state = AppScope.read(context);
     final worker = state.deployments
         .map((e) => e.deployment.customDomain ?? e.deployment.host)
         .firstOrNull;
     if (worker == null) {
-      _add('Worker (VLESS)', const _Line(false, 'No deployment — Worker mode is not set up.'));
+      _add('Worker (VLESS)', const DiagRecord(false, 'No deployment — Worker mode is not set up.'));
       return;
     }
     final tls = await ConnectivityProbe.tlsHandshake(worker);
-    _add('Worker (VLESS)', _Line(tls.ok, '$worker:443 TLS -> ${tls.detail}'));
+    _add('Worker (VLESS)', DiagRecord(tls.ok, '$worker:443 TLS -> ${tls.detail}'));
     final page = await ConnectivityProbe.workerPage(worker);
+    // A green worker probe carries the plan that connects with Worker mode:
+    // the page status only says the panel app replied; the network path is
+    // what matters (v1.4.9 click-to-connect).
+    final plan = state.deployments.isEmpty
+        ? null
+        : const ConnectPlan(
+            'Worker / Serverless (VLESS)',
+            ConnectionMode.worker,
+          );
     _add(
       'Worker (VLESS)',
       page.ok
-          ? _Line(
+          ? DiagRecord(
               true,
-              'Page: HTTP ${page.httpStatus}, TTFB ${page.ttfbMs} ms, ${(page.bytes / 1024).round()} KB'
+              'Page: HTTP ${page.httpStatus}, TTFB ${page.ttfbMs} ms, '
+              '${(page.bytes / 1024).round()} KB'
               '${page.httpStatus! >= 400 ? '  (status is the panel app replying — network path is fine)' : ''}',
+              plan: plan,
             )
-          : _Line(false, 'Page FAILED: ${page.error}'),
+          : DiagRecord(false, 'Page FAILED: ${page.error}'),
     );
+    if (!page.ok && tls.ok && plan != null) {
+      _add(
+        'Worker (VLESS)',
+        DiagRecord(
+          true,
+          '$worker:443 TLS answered while the page failed — the TLS path can still carry VLESS',
+          plan: plan,
+        ),
+      );
+    }
   }
 
   Future<void> _probeMasque() async {
-    final state = context.readState();
+    final state = AppScope.read(context);
     final masque = state.profile.masque;
     if (masque.account == null) {
-      _add('MASQUE', const _Line(false, 'No MASQUE account — register it first.'));
+      _add('MASQUE', const DiagRecord(false, 'No MASQUE account — register it first.'));
       return;
     }
+    // The first UDP endpoint that answers carries the H3 plan: a Version-
+    // Negotiation reply is the hard evidence that QUIC rides this path.
+    const h3Plan = ConnectPlan(
+      'MASQUE · H3 (QUIC over UDP)',
+      ConnectionMode.masque,
+      transport: 'h3',
+      variant: MasqueVariant.normal,
+    );
+    var h3Attached = false;
     for (final endpoint in masque.endpoints.take(4)) {
       final uri = Uri.http(endpoint);
       final host = uri.host;
@@ -130,73 +264,170 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
           : answers > 0
           ? 'FLAKY (adaptive filter)'
           : 'DEAD (0/3)';
-      _add('MASQUE', _Line(answers > 0, 'UDP/QUIC $host:$port -> $verdict'));
+      ConnectPlan? plan;
+      if (answers > 0 && !h3Attached) {
+        plan = h3Plan;
+        h3Attached = true;
+      }
+      _add('MASQUE', DiagRecord(answers > 0, 'UDP/QUIC $host:$port -> $verdict', plan: plan));
     }
-    for (final sni in [
+    // A TLS handshake by name proves the TCP path H2 rides; each open name is
+    // a Fragment plan with that SNI (v1.4.9 click-to-connect).
+    const zt = 'zt-masque.cloudflareclient.com';
+    const consumer = 'consumer-masque.cloudflareclient.com';
+    for (final name in const [
       'masque.cloudflareclient.com',
-      'zt-masque.cloudflareclient.com',
-      'consumer-masque.cloudflareclient.com',
+      zt,
+      consumer,
     ]) {
-      final tls = await ConnectivityProbe.tlsHandshake(sni);
-      _add('MASQUE', _Line(tls.ok, 'TLS by name $sni -> ${tls.detail}'));
+      final tls = await ConnectivityProbe.tlsHandshake(name);
+      ConnectPlan? plan;
+      if (tls.ok) {
+        if (name == 'masque.cloudflareclient.com') {
+          plan = const ConnectPlan(
+            'MASQUE · H2 + Fragment',
+            ConnectionMode.masque,
+            transport: 'h2',
+            variant: MasqueVariant.obfuscated,
+          );
+        } else if (name == zt && masque.sni != zt) {
+          plan = const ConnectPlan(
+            'MASQUE · H2 + Fragment + zt-masque SNI',
+            ConnectionMode.masque,
+            transport: 'h2',
+            variant: MasqueVariant.obfuscated,
+            sni: zt,
+          );
+        } else if (name == consumer && masque.sni != consumer) {
+          plan = const ConnectPlan(
+            'MASQUE · H2 + Fragment + consumer-masque SNI',
+            ConnectionMode.masque,
+            transport: 'h2',
+            variant: MasqueVariant.obfuscated,
+            sni: consumer,
+          );
+        }
+      }
+      _add('MASQUE', DiagRecord(tls.ok, 'TLS by name $name -> ${tls.detail}', plan: plan));
     }
   }
 
   Future<void> _probeWarp() async {
-    final state = context.readState();
+    final state = AppScope.read(context);
     if (state.profile.warp.account == null) {
-      _add('WARP', const _Line(false, 'No WARP account — register it first.'));
+      _add('WARP', const DiagRecord(false, 'No WARP account — register it first.'));
       return;
     }
     for (final ip in const ['162.159.192.1', '162.159.192.2']) {
       final ping = await ConnectivityProbe.ping(ip);
-      _add('WARP', _Line(ping?.ok ?? false, '$ip -> ${ping?.detail ?? 'ping unsupported here'}'));
+      _add('WARP', DiagRecord(ping?.ok ?? false, '$ip -> ${ping?.detail ?? 'ping unsupported here'}'));
     }
     final tls = await ConnectivityProbe.tlsHandshake('engage.cloudflareclient.com');
-    _add('WARP', _Line(tls.ok, 'TLS engage.cloudflareclient.com:443 -> ${tls.detail}'));
+    ConnectPlan? plan;
+    if (tls.ok) {
+      plan = const ConnectPlan('WARP · WireGuard', ConnectionMode.warp);
+    }
+    _add(
+      'WARP',
+      DiagRecord(
+        tls.ok,
+        'TLS engage.cloudflareclient.com:443 -> ${tls.detail}',
+        plan: plan,
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
     final scheme = Theme.of(context).colorScheme;
+    final planRunning = state.planConnectRunning;
     return Scaffold(
       appBar: AppBar(title: const Text('Diagnostics')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
         children: [
           Text(
-            'Probes the network path of every connection method, then tries the fix steps '
-            'automatically. Run it while disconnected so the probes see the raw ISP path.',
+            'Probes the network path of every connection method, then hands you '
+            'the full report. On any green row with a connect icon, press it to '
+            'apply that configuration and connect. Run it while disconnected so '
+            'the probes see the raw ISP path.',
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 12),
-          FilledButton.icon(
-            onPressed: _running ? null : _runAll,
-            icon: _running
-                ? const SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Symbols.network_check_rounded),
-            label: Text(_running ? 'Probing…' : 'Run network tests'),
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: _running || planRunning ? null : _runAll,
+                  icon: _running
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Symbols.network_check_rounded),
+                  label: Text(_running ? 'Probing…' : 'Run network tests'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  onPressed: _sections.isEmpty || _running ? null : _showReport,
+                  icon: const Icon(Symbols.description_rounded),
+                  label: const Text('Full report'),
+                ),
+              ),
+            ],
           ),
+          if (planRunning) ...[
+            const SizedBox(height: 12),
+            SettingsCard(
+              children: [
+                ListTile(
+                  dense: true,
+                  leading: const SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  title: Text(
+                    'Connecting with "${state.planConnectLabel}"…',
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                  subtitle: const Text(
+                    'This configuration is kept if it connects; your previous '
+                    'settings come back if it does not.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ),
+              ],
+            ),
+          ],
           for (final entry in _sections.entries) ...[
             SectionHeader(entry.key),
             SettingsCard(
               children: [
-                for (final line in entry.value)
+                for (final record in entry.value)
                   ListTile(
                     leading: Icon(
-                      line.ok
+                      record.ok
                           ? Symbols.check_circle_rounded
                           : Symbols.cancel_rounded,
-                      color: line.ok ? Colors.green.shade600 : scheme.error,
+                      color: record.ok ? Colors.green.shade600 : scheme.error,
                       size: 22,
                     ),
-                    title: Text(line.text, style: const TextStyle(fontSize: 13)),
+                    title: Text(record.text, style: const TextStyle(fontSize: 13)),
                     dense: true,
+                    trailing: record.plan != null && record.ok && !planRunning
+                        ? IconButton(
+                            tooltip:
+                                'Apply "${record.plan!.label}" and connect',
+                            icon: const Icon(Symbols.power_rounded),
+                            color: scheme.primary,
+                            onPressed: () => _connectWith(record),
+                          )
+                        : null,
                   ),
               ],
             ),
@@ -212,7 +443,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                   'combination that connects, restores your settings when none does',
                 ),
                 trailing: const Icon(Symbols.chevron_right_rounded),
-                onTap: state.autoTestRunning || state.isBusy
+                onTap: state.autoTestRunning || planRunning || state.isBusy
                     ? null
                     : state.runConnectionAutoTest,
               ),
@@ -249,9 +480,4 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       ),
     );
   }
-}
-
-extension on BuildContext {
-  /// The app state without subscribing (probes don't need rebuilds mid-run).
-  AppState readState() => AppScope.read(this);
 }

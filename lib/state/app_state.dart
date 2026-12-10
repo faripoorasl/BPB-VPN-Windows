@@ -13,6 +13,7 @@ import '../models/cf_account.dart';
 import '../models/settings.dart';
 import '../models/theme_color.dart';
 import '../services/cloudflare_api.dart';
+import '../services/diag_report.dart';
 import '../services/geo_assets.dart';
 import '../services/local_proxy.dart';
 import '../services/masque.dart';
@@ -942,7 +943,7 @@ class AppState extends ChangeNotifier {
   /// keeps the first one that connects, and restores the original settings when
   /// none does. The user watches each attempt live on the Diagnostics page.
   Future<void> runConnectionAutoTest() async {
-    if (autoTestRunning || isBusy) return;
+    if (autoTestRunning || planConnectRunning || isBusy) return;
     final candidates = _autoTestCandidates();
     if (candidates.isEmpty) {
       autoTestSummary =
@@ -963,7 +964,7 @@ class AppState extends ChangeNotifier {
         final step = autoTestSteps[i]..state = AutoTestStepState.running;
         notifyListeners();
         await _ensureDisconnected();
-        _applyAutoTestConfig(candidates[i]);
+        _applyConnectPlan(candidates[i]);
         await connect();
         final ok = await _awaitConnectOutcome(const Duration(seconds: 45));
         if (ok) {
@@ -993,26 +994,26 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  List<AutoTestCandidate> _autoTestCandidates() {
+  List<ConnectPlan> _autoTestCandidates() {
     const zt = 'zt-masque.cloudflareclient.com';
     final sni = profile.masque.sni;
     return [
       if (profile.masque.account != null)
-        AutoTestCandidate(
+        ConnectPlan(
           'MASQUE · H3 (QUIC over UDP)',
           ConnectionMode.masque,
           transport: 'h3',
           variant: MasqueVariant.normal,
         ),
       if (profile.masque.account != null)
-        AutoTestCandidate(
+        ConnectPlan(
           'MASQUE · H2 + Fragment',
           ConnectionMode.masque,
           transport: 'h2',
           variant: MasqueVariant.obfuscated,
         ),
       if (profile.masque.account != null && sni != zt)
-        AutoTestCandidate(
+        ConnectPlan(
           'MASQUE · H3 + zt-masque SNI',
           ConnectionMode.masque,
           transport: 'h3',
@@ -1020,7 +1021,7 @@ class AppState extends ChangeNotifier {
           sni: zt,
         ),
       if (profile.masque.account != null && sni != zt)
-        AutoTestCandidate(
+        ConnectPlan(
           'MASQUE · H2 + Fragment + zt-masque SNI',
           ConnectionMode.masque,
           transport: 'h2',
@@ -1028,7 +1029,7 @@ class AppState extends ChangeNotifier {
           sni: zt,
         ),
       if (profile.warp.account != null)
-        AutoTestCandidate('WARP · WireGuard', ConnectionMode.warp),
+        ConnectPlan('WARP · WireGuard', ConnectionMode.warp),
     ];
   }
 
@@ -1040,7 +1041,38 @@ class AppState extends ChangeNotifier {
         variant: masqueVariant,
       );
 
-  void _applyAutoTestConfig(AutoTestCandidate c) {
+  /// Connects with a plan picked on the Diagnostics page (a green probe row's
+  /// connect icon): applies the plan's settings, connects and keeps them when
+  /// it works; restores the previous settings when it doesn't. Returns whether
+  /// the connection came up (v1.4.9).
+  bool planConnectRunning = false;
+  String? planConnectLabel;
+
+  Future<bool> connectWithPlan(ConnectPlan plan) async {
+    if (autoTestRunning || planConnectRunning || isBusy) return false;
+    final original = _snapshot();
+    planConnectRunning = true;
+    planConnectLabel = plan.label;
+    notifyListeners();
+    try {
+      await _ensureDisconnected();
+      _applyConnectPlan(plan);
+      await connect();
+      final ok = await _awaitConnectOutcome(const Duration(seconds: 45));
+      if (ok) {
+        needsReconnect = false; // the applied plan is the connected one
+      } else {
+        await _ensureDisconnected();
+        _restoreAutoTestConfig(original);
+      }
+      return ok;
+    } finally {
+      planConnectRunning = false;
+      notifyListeners();
+    }
+  }
+
+  void _applyConnectPlan(ConnectPlan c) {
     setMode(c.mode);
     if (c.transport != null) write('masque.transport', c.transport);
     if (c.sni != null) write('masque.sni', c.sni);
@@ -1650,25 +1682,6 @@ class AppScope extends InheritedNotifier<AppState> {
   /// Access without subscribing to rebuilds (for callbacks).
   static AppState read(BuildContext context) =>
       context.getInheritedWidgetOfExactType<AppScope>()!.notifier!;
-}
-
-/// One candidate configuration [AppState.runConnectionAutoTest] tries, in order.
-class AutoTestCandidate {
-  final String label;
-  final ConnectionMode mode;
-
-  /// MASQUE only: the transport to set for this attempt.
-  final String? transport;
-  final MasqueVariant? variant;
-  final String? sni; // null = keep the configured one
-
-  const AutoTestCandidate(
-    this.label,
-    this.mode, {
-    this.transport,
-    this.variant,
-    this.sni,
-  });
 }
 
 enum AutoTestStepState { running, ok, fail }
