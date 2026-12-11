@@ -26,10 +26,13 @@ class UpdateException implements Exception {
   String toString() => message;
 }
 
-/// Checks this project's latest release (drafts and pre-releases aren't "latest") against
-/// the installed version. Releases are tagged vX.Y.Z and live in this repository: the Windows
-/// assets are named `bpb-X.Y.Z-windows-x64.zip` / `BPB-VPN-Setup-X.Y.Z-windows-x64.exe`
-/// (see .github/workflows/windows.yml) and Android builds look for `bpb-X.Y.Z-<abi>.apk`.
+/// Checks this project's releases against the installed version. Windows builds live in
+/// `vX.Y.Z` releases (`bpb-X.Y.Z-windows-x64.zip` / `BPB-VPN-Setup-X.Y.Z-windows-x64.exe`,
+/// see .github/workflows/windows.yml) and Android builds in `android-vX.Y.Z` releases
+/// (`bpb-X.Y.Z-<abi>.apk`, see .github/workflows/android.yml). Both platforms publish
+/// separately, so instead of the single "latest" release the checker walks the recent ones
+/// and offers the newest one that carries a build for this platform. Drafts and
+/// pre-releases are never offered.
 class UpdateChecker {
   /// This project's repository — every release, Windows or Android, is published here.
   static const repository = 'faripoorasl/BPB-VPN-Windows';
@@ -37,16 +40,15 @@ class UpdateChecker {
   final http.Client client;
   const UpdateChecker(this.client);
 
-  /// The newer release, or null when [installed] is the latest. [abis]: the platform's, preferred
-  /// first; a `windows` ABI selects the `-windows-x64` zip/setup assets.
+  /// The newer release, or null when [installed] is the latest. [abis]: the platform's,
+  /// preferred first; a `windows` ABI selects the `-windows-x64` zip/setup assets.
   Future<AppUpdate?> check({required String installed, required List<String> abis}) async {
     final isWindows = abis.any((a) => a.startsWith('windows'));
-    final repo = repository;
-    final latest = 'https://api.github.com/repos/$repo/releases/latest';
+    final releasesUrl = 'https://api.github.com/repos/$repository/releases?per_page=20';
     final http.Response res;
     try {
       res = await client
-          .get(Uri.parse(latest), headers: {'Accept': 'application/vnd.github+json'})
+          .get(Uri.parse(releasesUrl), headers: {'Accept': 'application/vnd.github+json'})
           .timeout(const Duration(seconds: 20));
     } catch (e) {
       throw UpdateException("Can't reach GitHub: $e");
@@ -59,35 +61,38 @@ class UpdateChecker {
     if (res.statusCode != 200) {
       throw UpdateException('GitHub answered HTTP ${res.statusCode}');
     }
-    final Map<String, dynamic> json;
+    final List<dynamic> releases;
     try {
-      json = jsonDecode(res.body) as Map<String, dynamic>;
+      releases = jsonDecode(res.body) as List<dynamic>;
     } catch (_) {
       throw const UpdateException('Unexpected answer from GitHub');
     }
-    final version = '${json['tag_name'] ?? ''}'.replaceFirst(RegExp('^v'), '');
-    if (compareVersions(version, installed) <= 0) return null;
-    final assets = (json['assets'] as List? ?? const []).whereType<Map>();
-    String? apkUrl;
-    for (final abi in abis) {
-      apkUrl = assets
-          .where((a) {
-            final name = '${a['name']}';
-            if (isWindows) {
-              return name.endsWith('-$abi.zip') || name.endsWith('-$abi.exe');
-            }
-            return name.endsWith('-$abi.apk');
-          })
-          .map((a) => '${a['browser_download_url']}')
-          .firstOrNull;
-      if (apkUrl != null) break;
+    // Newest first: the first published release newer than [installed] that has this
+    // platform's asset wins.
+    for (final release in releases.whereType<Map>()) {
+      if (release['draft'] == true || release['prerelease'] == true) continue;
+      final version =
+          '${release['tag_name'] ?? ''}'.replaceFirst(RegExp('^(android-)?v'), '');
+      if (compareVersions(version, installed) <= 0) break;
+      final assets = (release['assets'] as List? ?? const []).whereType<Map>();
+      for (final abi in abis) {
+        for (final asset in assets) {
+          final name = '${asset['name']}';
+          final matches = isWindows
+              ? name.endsWith('-$abi.zip') || name.endsWith('-$abi.exe')
+              : name.endsWith('-$abi.apk');
+          if (matches) {
+            return AppUpdate(
+              version: version,
+              notes: '${release['body'] ?? ''}'.trim(),
+              pageUrl: '${release['html_url'] ?? 'https://github.com/$repository/releases'}',
+              apkUrl: '${asset['browser_download_url']}',
+            );
+          }
+        }
+      }
     }
-    return AppUpdate(
-      version: version,
-      notes: '${json['body'] ?? ''}'.trim(),
-      pageUrl: '${json['html_url'] ?? 'https://github.com/$repo/releases'}',
-      apkUrl: apkUrl,
-    );
+    return null;
   }
 }
 

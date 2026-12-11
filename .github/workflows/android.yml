@@ -1,9 +1,15 @@
-# Builds and publishes split and universal APKs. Run it manually from the Actions tab.
-# The release tag is v<version> from pubspec.yaml (version: 1.2.3 gives tag v1.2.3).
+# Builds and publishes the Android release: the Go cores for every ABI (the Xray core as a
+# gomobile AAR, Psiphon from source with the NDK), Tor/lyrebird + geo assets + the minified
+# worker + fresh bridges, the Flutter test suite and the Kotlin unit tests, then signed split
+# and universal APKs. Run it manually from the Actions tab, or push a tag like android-v1.5.0.
+#
+# The release assets (tag android-v<version> from pubspec.yaml):
+#   bpb-<version>-arm64-v8a.apk / -armeabi-v7a.apk / -x86_64.apk / -universal.apk
+#   SHA256SUMS
 #
 # Add KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD under
 # GitHub Settings → Secrets and variables → Actions.
-name: Release
+name: Android Release
 
 on:
   workflow_dispatch:
@@ -12,6 +18,8 @@ on:
         description: Mark the release as a pre-release
         type: boolean
         default: false
+  push:
+    tags: ['android-v*']
 
 permissions:
   contents: write
@@ -30,7 +38,17 @@ jobs:
             exit 1
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
-          echo "Releasing v$version"
+          echo "Releasing android-v$version"
+
+      - name: Verify the tag matches the version (tag-triggered runs)
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          expected="android-v${VERSION}"
+          actual="${GITHUB_REF#refs/tags/}"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::Tag $actual does not match android-v$VERSION (pubspec.yaml)"
+            exit 1
+          fi
 
       - uses: actions/setup-java@v4
         with:
@@ -86,6 +104,13 @@ jobs:
 
       - run: flutter test --no-pub
 
+      - name: Android Kotlin unit tests
+        run: |
+          echo "sdk.dir=${ANDROID_HOME}" > android/local.properties
+          echo "flutter.sdk=${FLUTTER_ROOT}" >> android/local.properties
+          cd android
+          ./gradlew :app:testReleaseUnitTest --no-daemon
+
       - name: Sign release APKs
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -137,10 +162,10 @@ jobs:
 
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ env.VERSION }}
-          name: BPB ${{ env.VERSION }}
+          tag_name: android-v${{ env.VERSION }}
+          name: BPB VPN ${{ env.VERSION }} for Android
           body_path: RELEASE_NOTES.md
-          prerelease: ${{ inputs.prerelease }}
+          prerelease: ${{ inputs.prerelease || false }}
           files: |
             dist/*.apk
             dist/SHA256SUMS

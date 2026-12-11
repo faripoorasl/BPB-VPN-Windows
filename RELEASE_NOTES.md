@@ -1,20 +1,22 @@
-# 💡 Bug fixes and improvements
+# BPB VPN 1.5.0 for Android
 
-- Revised SSH connection failures.
-- Improved SSH error handling.
-- Improved SSH security by host key pinning and verification.
-- Handling SSH host key changes.
-- Added SSH key validatoin.
-- Updated Tor to 4.9.17
-- Updated Psiphon tunnel core to v2.0.43
-- Updated UI.
-- Refined My IP, Added ISP to connection metrics.
-- Enabled My IP while not connected (local ISP).
-- Changed LAN IP to **Share proxy** on homepage.
-- Scanner now fetches assets from core instead of bundling IP CIDRs.
-- The app not reports any failures and prevent user to connect VLESS if the worker scripts' update fails.
-- Fixed **Domain Fronting + Psiphon** bug; much faster connection now.
+نسخه‌ی اندروید با کامل‌ترین هم‌ترازی فیچر تا امروز: همه‌ی چیزهایی که در نسخه‌ی ویندوز ساخته شد — از تشخیص اتصال درون‌برنامه‌ای تا گزارش کامل و وصل‌شدن با یک کلیک — حالا در اپ اندروید هم هست، به‌علاوه‌ی بهبود هسته که هر دو پلتفرم را شامل می‌شود.
 
-**Full Changelog**: https://github.com/bia-pain-bache/BPB-VPN/compare/v1.3.0...v1.3.2
+## تشخیص اتصال درون‌برنامه‌ای (مثل ویندوز)
+- صفحه‌ی **Settings → Diagnostics → Connectivity test**: همه‌ی پروب‌هایی که اسکریپت‌های diag بیرونی انجام می‌دادند، حالا داخل خود اپ است — DNS با تشخیص poisoning، سرعت خام خط (TTFB/Mbps)، هندشل TLS و سرعت صفحه‌ی ورکر، پروب QUIC سه‌بارتکرار هر endpoint ماسک با verdict‏ STABLE-ALIVE / FLAKY / DEAD، هندشل TLS با هر سه نام، و ping و TLS وارپ — روی اندروید با `ping` سیستم (`-c 1 -W 3`).
+- هر شکست طبقه‌بندی می‌شود: DROP (بی‌صدا) / RESET (DPI فعال) / CLOSED / OPEN.
 
-![GitHub Downloads (all assets, specific tag)](https://img.shields.io/github/downloads/bia-pain-bache/BPB-VPN/v1.3.2/total)
+## گزارش کامل و وصل‌شدن با یک کلیک (مثل ویندوز)
+- بعد از «Run network tests» پنجره‌ی **گزارش کامل** خودکار باز می‌شود: همه‌ی پروب‌ها با `[ok]/[!!]`، نتیجه‌ی تست خودکار مراحل، و خلاصه‌ی روش‌های باز/بسته — با دکمه‌های Copy و Save as .txt.
+- هر ردیف سبزِ مربوط به یک روش اتصال (Worker، endpointهای QUIC ماسک، نام‌های TLS ماسک، وارپ) یک **دکمه‌ی اتصال** دارد: با کلیک، خود برنامه تمام تنظیمات همان کانفیگ موفق (نوع اتصال، Transport، SNI، Fragment) را ست می‌کند و تا ۴۵ ثانیه وصل‌شدن را امتحان می‌کند — در موفقیت همان تنظیمات ذخیره می‌ماند، در شکست تنظیمات قبلی دقیقاً برمی‌گردد.
+
+## هسته (مشترک با ویندوز)
+- `bpbProbeOutboundTag`: پروب‌های تأخیر و تشخیص IP اسکنر حالا می‌توانند از یک outbound مشخص عبور کنند — اسکن clean IP و تست تأخیر دقیق‌تر، از مادر پروژه (bia-pain-bache/BPB-VPN) برگرفته شد.
+- Tor در باندل‌های رسمی **16.0.4** با کنترل hash.
+
+## چک‌کننده‌ی آپدیت هوشمند
+- چون ویندوز و اندروید ریلیزهای جدا دارند (`vX.Y.Z` و `android-vX.Y.Z`)، اپ حالا بین ریلیزهای اخیر می‌گردد و **جدیدترین ریلیزی که بیلدِ همین پلتفرم را دارد** پیشنهاد می‌دهد — پیش‌نمایش‌ها و draftها هرگز.
+
+## نصب
+- از [Releases](https://github.com/faripoorasl/BPB-VPN-Windows/releases) فایل `bpb-1.5.0-arm64-v8a.apk` (گوشی‌های ۶۴بیتی مدرن) یا `bpb-1.5.0-universal.apk` (همه‌ی دستگاه‌ها) را بگیرید. اندروید ۷ به بالا (API 24). نصب از منابع ناشناس را برای مرورگر خودتان مجاز کنید و checksum فایل را با `SHA256SUMS` مقایسه کنید.
+- روی اندروید VPN بدون درخواست administrator کار می‌کند؛ ماسک مکانِ سیستمی و tray مخصوص ویندوز است و معادل‌های خودش را دارد (Tile Service در Quick Settings، per-app VPN).

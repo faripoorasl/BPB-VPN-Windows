@@ -99,6 +99,45 @@ func TestScannerProbeExcludesVPN(t *testing.T) {
 	}
 }
 
+func TestControllerProbeOutboundTag(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/test" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(MyIp{
+			IP:          "198.51.100.10",
+			CountryCode: "US",
+			ISP:         "Example ISP",
+		})
+	}))
+	defer server.Close()
+
+	controller := NewController()
+	config := `{
+		"outbounds": [
+			{"tag":"block","protocol":"blackhole"},
+			{"tag":"direct","protocol":"freedom"}
+		],
+		"bpbProbeOutboundTag": "direct"
+	}`
+	if err := controller.Start(config, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer controller.Stop()
+
+	if _, err := controller.MeasureDelay(server.URL + "/test"); err != nil {
+		t.Fatalf("measure delay through forced outbound: %v", err)
+	}
+	ip, err := controller.GetMyIp(server.URL + "/ip")
+	if err != nil {
+		t.Fatalf("get IP through forced outbound: %v", err)
+	}
+	if ip.IP != "198.51.100.10" || ip.CountryCode != "US" {
+		t.Fatalf("unexpected IP response: %+v", ip)
+	}
+}
+
 func TestScannerBridgeRunsTunneledPing(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)

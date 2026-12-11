@@ -33,6 +33,10 @@ See [docs/FEATURES-TEST-REPORT-FA.md](docs/FEATURES-TEST-REPORT-FA.md) for the f
 
 Grab `BPB-VPN-Setup-x.y.z-windows-x64.exe` (installer) or `bpb-x.y.z-windows-x64.zip` (portable) from the [Releases](https://github.com/faripoorasl/BPB-VPN-Windows/releases) page. Windows 10/11 x64. VPN mode asks for administrator rights once per connection (the TUN device); Proxy mode doesn't.
 
+## Android
+
+The same app ships for Android from this repository: one Flutter codebase, one Go core (Xray built for Android with gomobile, Psiphon from source with the NDK, Tor/lyrebird expert bundles), and the original `BpbVpnService` platform layer — carrying everything the Windows port added: the in-app connectivity diagnostics with the DROP/RESET/CLOSED/OPEN classification, the connection auto-test, the full report (copy / save as .txt) and connect-on-click for any passing probe. Android releases are tagged `android-vX.Y.Z` (built by .github/workflows/android.yml) with split APKs per ABI (`bpb-X.Y.Z-arm64-v8a.apk`, `-armeabi-v7a`, `-x86_64`) plus a `-universal` one and `SHA256SUMS`. Android 7+ (API 24); VPN mode needs no administrator rights, and per-app VPN / the Quick Settings tile replace the desktop's tray and system-proxy pieces. The in-app update checker walks both release lines (`vX.Y.Z` and `android-vX.Y.Z`) and offers the newest release that carries a build for the running platform.
+
 ## Building from source
 
 ```bash
@@ -43,6 +47,12 @@ Grab `BPB-VPN-Setup-x.y.z-windows-x64.exe` (installer) or `bpb-x.y.z-windows-x64
 GOOS=windows go build -o build/bpbcore.exe -C core ./cmd/bpbcore
 GOOS=windows CGO_ENABLED=0 go build -o build/psiphon.exe -C psiphon .
 flutter build windows --release   # + the bundled assets the CI fetches
+
+# The Android build (see .github/workflows/android.yml; needs the Android SDK/NDK)
+bash scripts/build_core.sh        # core.aar with gomobile
+bash scripts/build_psiphon.sh     # libpsiphon.so per ABI into android jniLibs
+bash scripts/fetch_tor.sh         # libtor.so / liblyrebird.so + geoip
+flutter build apk --release --split-per-abi
 ```
 
 ## License

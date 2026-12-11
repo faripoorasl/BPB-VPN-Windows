@@ -203,20 +203,36 @@ class ConnectivityProbe {
     return Uint8List.fromList(packet);
   }
 
-  /// ICMP ping through the OS tool (Windows only). Null when not supported.
+  /// ICMP ping through the OS tool (Windows, Android and the other desktops —
+  /// Windows wants `-n`, the POSIX `ping` wants `-c`). Null when not supported.
   static Future<ProbeOutcome?> ping(String ip) async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.windows) return null;
+    final platform = defaultTargetPlatform;
+    final List<String> args;
+    if (kIsWeb) {
+      return null;
+    } else if (platform == TargetPlatform.windows) {
+      args = ['-n', '1', '-w', '3000', ip];
+    } else if (platform == TargetPlatform.android ||
+        platform == TargetPlatform.linux ||
+        platform == TargetPlatform.macOS) {
+      // /system/bin/ping on Android: one packet, 3s deadline.
+      args = ['-c', '1', '-W', '3', ip];
+    } else {
+      return null;
+    }
     try {
-      final result = await Process.run('ping', ['-n', '1', '-w', '3000', ip])
+      final result = await Process.run('ping', args)
           .timeout(const Duration(seconds: 6));
       final out = '${result.stdout}';
-      if (out.contains('TTL=')) {
-        final match = RegExp(r'time[=<]\s*(\d+)ms').firstMatch(out);
-        return ProbeOutcome(
-          true,
-          'PING OK',
-          match != null ? int.parse(match.group(1)!) : null,
-        );
+      final answered =
+          result.exitCode == 0 && (out.contains('TTL=') || out.contains('ttl='));
+      if (answered) {
+        final match = RegExp(
+          r'time[=<]\s*([\d.]+)\s*ms',
+          caseSensitive: false,
+        ).firstMatch(out);
+        final ms = match != null ? double.parse(match.group(1)!).round() : null;
+        return ProbeOutcome(true, 'PING OK', ms);
       }
       return const ProbeOutcome(false, 'PING dead (no reply)');
     } catch (e) {
