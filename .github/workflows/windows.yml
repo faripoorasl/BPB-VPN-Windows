@@ -75,7 +75,8 @@ jobs:
       - name: Wintun (the TUN driver, hash-checked)
         run: |
           curl -fsSL -o wintun.zip "https://www.wintun.net/builds/wintun-$WINTUN_VERSION.zip"
-          unzip -q wintun.zip "wintun/bin/amd64/wintun.dll"
+          # The runner image no longer ships unzip; Expand-Archive keeps wintun/bin/... in place.
+          powershell -NoProfile -Command "Expand-Archive -Path wintun.zip -DestinationPath . -Force"
           echo "$WINTUN_DLL_SHA256  wintun/bin/amd64/wintun.dll" | sha256sum -c --quiet -
 
       - name: Tor expert bundle (tor + lyrebird, hash-checked)

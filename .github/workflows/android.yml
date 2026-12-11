@@ -100,7 +100,9 @@ jobs:
       - name: Tor bridges for the setup wizard (fresh each build)
         run: bash scripts/fetch_tor_bridges.sh
 
-      - run: flutter pub get --enforce-lockfile
+      # No --enforce-lockfile: the committed lock can trail the pinned 3.47.7 SDK, and a
+      # plain get re-resolves it inside the runner (same as windows.yml).
+      - run: flutter pub get
 
       - run: flutter test --no-pub
 
