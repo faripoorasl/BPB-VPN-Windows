@@ -10,6 +10,8 @@ package xray
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +20,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -174,6 +177,32 @@ const (
 func InitEnv(dir string) {
 	os.Setenv(envAsset, dir)
 	os.Setenv(envCert, dir)
+}
+
+// tlsRoots is the TLS root pool for the self-test's HTTPS client (MeasureDelay,
+// GetMyIp): the system pool plus the app's own Domain-Fronting CA when it
+// exists. The MITM path re-signs the self-test's certificate with that CA, and
+// the client must trust it: on Windows certutil installs the CA into the store
+// the system verifier reads, but on Android a user-installed CA is invisible to
+// Go (it reads only /system's cacerts), so the pool carries it explicitly.
+// nil keeps the default verification when there is no CA (no Domain Fronting).
+func tlsRoots() *x509.CertPool {
+	dir := os.Getenv(envCert)
+	if dir == "" {
+		return nil
+	}
+	pem, err := os.ReadFile(filepath.Join(dir, "bpb-cert.crt"))
+	if err != nil || len(pem) == 0 {
+		return nil
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil || pool == nil {
+		pool = x509.NewCertPool()
+	}
+	if !pool.AppendCertsFromPEM(pem) {
+		log.Printf("self-test: the CA certificate could not be parsed")
+	}
+	return pool
 }
 
 // StartEchGateway starts the local ECH gateway for the app's Cloudflare API calls (see
@@ -441,6 +470,7 @@ func (c *Controller) MeasureDelay(url string) (int64, error) {
 
 	transport := &http.Transport{
 		TLSHandshakeTimeout: 6 * time.Second,
+		TLSClientConfig:     &tls.Config{RootCAs: tlsRoots()},
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			dest, err := xnet.ParseDestination(network + ":" + addr)
 			if err != nil {
@@ -499,6 +529,7 @@ func (c *Controller) GetMyIp(url string) (*MyIp, error) {
 
 	transport := &http.Transport{
 		TLSHandshakeTimeout: 6 * time.Second,
+		TLSClientConfig:     &tls.Config{RootCAs: tlsRoots()},
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			dest, err := xnet.ParseDestination(network + ":" + addr)
 			if err != nil {

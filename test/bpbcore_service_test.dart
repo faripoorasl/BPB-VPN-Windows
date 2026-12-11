@@ -4,7 +4,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:bpb/services/mitm_ca.dart';
 import 'package:bpb/services/windows/bpbcore_client.dart';
+import 'package:bpb/services/xray_config.dart';
+import 'package:bpb/models/settings.dart';
 
 /// The bpbcore service, end to end: the tests spawn the host binary (built for this
 /// platform), talk to it over its localhost protocol and run a REAL Xray instance in proxy
@@ -249,6 +252,111 @@ void main() {
     );
     expect(failed.error, isNotNull, reason: 'measureDelay without a connection fails');
   }, timeout: const Timeout(Duration(minutes: 2)));
+
+  test('Domain Fronting end to end: the MITM chain decrypts and the self-test trusts its own CA',
+      () async {
+    final client = BpbCoreClient.instance;
+
+    // Own service instance (the test runs standalone too, with --plain-name).
+    final infoFile = File('${sandbox.path}${Platform.pathSeparator}core-info-fronting.json');
+    final process = await Process.start(bin, ['--service'], environment: {
+      'BPBVPN_INFO_FILE': infoFile.path,
+      'BPBVPN_DATA_DIR': sandbox.path,
+    });
+    addTearDown(() async {
+      process.kill();
+      try {
+        await client.disconnectSocket();
+      } catch (_) {}
+    });
+    process.stderr.drain();
+    final serviceDeadline = DateTime.now().add(const Duration(seconds: 20));
+    while (DateTime.now().isBefore(serviceDeadline)) {
+      if (await infoFile.exists() && await infoFile.length() > 2) break;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    expect(await infoFile.exists(), isTrue, reason: 'the service wrote its info file');
+    await client.connect(infoFile: infoFile.path);
+    expect(await client.pingService(), isTrue);
+
+    // Xray's geo rules (geosite:google → the MITM decrypt path) need the geo files
+    // in the asset dir (the data dir here; CI stages them with fetch_geo.sh).
+    final assets = Directory('android${Platform.pathSeparator}app'
+        '${Platform.pathSeparator}src${Platform.pathSeparator}main'
+        '${Platform.pathSeparator}assets');
+    for (final name in ['geoip.dat', 'geosite.dat']) {
+      final source = File('${assets.path}${Platform.pathSeparator}$name');
+      if (!source.existsSync()) {
+        fail('geo fixtures missing ($name): run scripts/fetch_geo.sh');
+      }
+      await source.copy('${sandbox.path}${Platform.pathSeparator}$name');
+    }
+
+    // The MITM CA, saved the way the app does before a Domain Fronting connect:
+    // into the data dir, which is Xray's certificate location (xray.location.cert).
+    final ca = MitmCa.generate();
+    final savedCa = await client.request('saveMitmCa', {'cert': ca.cert, 'key': ca.key});
+    expect(savedCa.error, isNull, reason: 'the CA lands in the data dir');
+
+    // The Domain Fronting config, proxy mode (no TUN inbound), default settings.
+    final built = await XrayConfigBuilder(
+      const Profile(),
+      DeviceSettings.fromJson(const {
+        'appMode': 'proxy',
+        'connection': {'serverlessMode': 'domainFronting'},
+      }),
+    ).build(ConnectionMode.serverless);
+
+    final startAnswer = await client.request('start', {
+      'config': jsonEncode(built.config),
+      'remark': 'Fronting test',
+      'perAppMode': 'off',
+      'apps': <String>[],
+      'mtu': 1500,
+      'appendHttpProxy': false,
+      'proxyOnly': true,
+      'exit': null,
+      'exitDirect': false,
+      'exitRegion': '',
+      'torBridge': null,
+      'torCustomBridges': <String>[],
+      'psiphonConfig': null,
+      'sshConfig': null,
+      'browserDialer': false,
+      'verifyConnection': false,
+    });
+    expect(startAnswer.error, isNull,
+        reason: 'the MITM inbounds start: the CA is in Xray\'s certificate location');
+    final connected = await client.states
+        .firstWhere((e) => e.state == 'connected')
+        .timeout(const Duration(seconds: 30));
+    expect(connected.state, 'connected');
+
+    // The self-test's own URL: geosite:google → the decrypting MITM → the fronting
+    // repack outbound. The TLS handshake sees the CA-issued certificate, so the
+    // client must trust the app's own CA (Go on Android cannot see user-installed
+    // CAs; Windows gets it via certutil).
+    final delay = await client.request(
+      'measureDelay',
+      {'url': 'https://www.gstatic.com/generate_204'},
+      const Duration(seconds: 30),
+    );
+    // ignore: avoid_print
+    print('[fronting] measureDelay error: ${delay.error} result: ${delay.result}');
+    expect(delay.error ?? '', isNot(contains('x509')),
+        reason: 'the self-test trusts the app\'s own MITM CA');
+
+    await client.request('stop');
+    final stopDeadline = DateTime.now().add(const Duration(seconds: 20));
+    while (DateTime.now().isBefore(stopDeadline)) {
+      final answer = await client.request('state', const {}, const Duration(seconds: 5));
+      if (answer.result is Map &&
+          (answer.result as Map)['state'] == 'disconnected') {
+        break;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+  }, timeout: const Timeout(Duration(minutes: 3)));
 }
 
 String? _defaultBinary() {
