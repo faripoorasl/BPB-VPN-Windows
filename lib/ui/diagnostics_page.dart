@@ -46,6 +46,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       await _probeWorker();
       await _probeMasque();
       await _probeWarp();
+      await _probeTunnel();
     } finally {
       if (mounted) {
         setState(() => _running = false);
@@ -337,6 +338,90 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     );
   }
 
+  /// While connected: rides the app's own local proxy — the exact chain the
+  /// browser rides — so "pings but pages stay closed" gets a verdict on-device.
+  /// The plain URL tests the general forwarding; the MITM'd URL with the app's
+  /// CA as the client's trust tests what Google/Meta/Fastly-hosted pages need.
+  Future<void> _probeTunnel() async {
+    final state = AppScope.read(context);
+    const section = 'Tunnel (while connected)';
+    if (!state.isConnected) {
+      _add(
+        section,
+        const DiagRecord(
+          false,
+          'Connect first — these tests ride the app\'s local proxy: the same '
+          'chain the browser rides, certificate included.',
+        ),
+      );
+      return;
+    }
+    if (state.device.lanAuth != null) {
+      _add(
+        section,
+        const DiagRecord(
+          false,
+          'Skipped: LAN sharing auth is on — the local proxy needs those '
+          'credentials for these tests.',
+        ),
+      );
+      return;
+    }
+    final proxy = 'PROXY 127.0.0.1:${XrayConfigBuilder.localProxyPort}';
+    final plain = await ConnectivityProbe.tunnelFetch(
+      Uri.parse('https://speed.cloudflare.com/__down?bytes=1000'),
+      proxy: proxy,
+    );
+    _add(
+      section,
+      plain.ok
+          ? DiagRecord(
+              true,
+              'Plain HTTPS through the tunnel -> HTTP ${plain.httpStatus} '
+              '(TTFB ${plain.ttfbMs} ms) — the general path forwards',
+            )
+          : DiagRecord(false, 'Plain HTTPS through the tunnel FAILED: ${plain.error}'),
+    );
+    final ca = await VpnChannel.readMitmCa();
+    final mitm = await ConnectivityProbe.tunnelFetch(
+      Uri.parse('https://www.gstatic.com/generate_204'),
+      proxy: proxy,
+      caCertPem: ca,
+    );
+    if (mitm.ok && mitm.httpStatus == 204) {
+      _add(
+        section,
+        const DiagRecord(
+          true,
+          "MITM'd HTTPS through the tunnel -> HTTP 204 with the app's CA "
+          'trusted — the chain a browser rides works end to end. If pages '
+          "still don't open: the browser doesn't trust the certificate "
+          '(install it — see the status card) or uses its own secure DNS.',
+        ),
+      );
+    } else if (mitm.error != null && mitm.error!.contains('Handshake')) {
+      _add(
+        section,
+        const DiagRecord(
+          false,
+          "MITM'd HTTPS through the tunnel -> handshake rejected — the MITM "
+          "chain is up but the CA didn't validate. Re-install it: Settings → "
+          'Serverless → Install certificate, then re-run these tests.',
+        ),
+      );
+    } else {
+      _add(
+        section,
+        DiagRecord(
+          false,
+          "MITM'd HTTPS through the tunnel FAILED: ${mitm.error ?? 'no answer'} "
+          '— with the plain row green, this is the Domain Fronting chain; send '
+          'the report.',
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
@@ -351,7 +436,9 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
             'Probes the network path of every connection method, then hands you '
             'the full report. On any green row with a connect icon, press it to '
             'apply that configuration and connect. Run it while disconnected so '
-            'the probes see the raw ISP path.',
+            'the probes see the raw ISP path; while connected a Tunnel section '
+            "checks the exact chain the browser rides (certificate included), so "
+            '"pings but pages stay closed" gets a verdict.',
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 12),

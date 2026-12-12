@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -62,6 +63,31 @@ class ConnectivityProbe {
     }
   }
 
+  /// IPv4 addresses of [host] through Cloudflare's JSON DoH at 1.1.1.1: the
+  /// ISP's resolver never sees the query (TLS straight to the IP), so names it
+  /// ignores or poisons still resolve where the edge is reachable. The bogus
+  /// answers are dropped. Empty on failure.
+  static Future<List<String>> dnsIpsViaDoH(String host) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+    try {
+      final request = await client
+          .getUrl(Uri.parse('https://1.1.1.1/dns-query?name=$host&type=A'))
+        ..headers.set('accept', 'application/dns-json');
+      final response = await request.close().timeout(const Duration(seconds: 6));
+      final body = await response.transform(utf8.decoder).join();
+      final answers = (jsonDecode(body) as Map<String, dynamic>?)?['Answer']
+          as List<dynamic>? ?? const [];
+      return [
+        for (final a in answers.whereType<Map<String, dynamic>>())
+          if (a['type'] == 1 && !isBogusIp('${a['data']}')) '${a['data']}',
+      ];
+    } catch (_) {
+      return const [];
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   /// Private / link-local / wildcard ranges = the mark of a poisoned answer.
   static bool isBogusIp(String ip) {
     final octets = ip.split('.').map(int.tryParse).toList();
@@ -118,19 +144,56 @@ class ConnectivityProbe {
     }
   }
 
-  /// TLS handshake to [host] (by name, so DNS picks the IP and the SNI matches
-  /// what a real client sends). A completed handshake proves the path; the
-  /// certificate is not checked, mirroring the diag scripts.
+  /// TLS handshake to [host] (by name, so the SNI matches what a real client
+  /// sends). A completed handshake proves the path; the certificate is not
+  /// checked, mirroring the diag scripts.
+  ///
+  /// The ISP DNS often gives no answer at all for names like
+  /// *.cloudflareclient.com — which says nothing about the path (the UDP/QUIC
+  /// probes by IP answer fine). So: the OS resolver first, then Cloudflare's
+  /// DoH, and when even that has no answer the row says UNRESOLVED instead of
+  /// blaming the path. The resolved IP is dialed directly with the name as SNI.
   static Future<ProbeOutcome> tlsHandshake(String host, {int port = 443}) async {
     final watch = Stopwatch()..start();
+    var ips = await dnsIps(host);
+    if (ips.isEmpty) ips = await dnsIpsViaDoH(host);
+    if (ips.isEmpty) {
+      return ProbeOutcome(
+        false,
+        'UNRESOLVED — no DNS answer for the name (the ISP resolver ignores it). '
+        'This does NOT say the path is blocked: the UDP probe by IP above is '
+        'the judge for it.',
+      );
+    }
+    ProbeOutcome last = ProbeOutcome.drop();
+    for (final ip in ips.take(2)) {
+      last = await _tlsToIp(ip, host, port, watch);
+      if (last.ok) return last;
+    }
+    return last;
+  }
+
+  /// One dial to [ip] with [host] as the SNI (SecureSocket.connect would
+  /// resolve the name again — the resolution is exactly what failed).
+  static Future<ProbeOutcome> _tlsToIp(
+    String ip,
+    String host,
+    int port,
+    Stopwatch watch,
+  ) async {
+    Socket? socket;
     try {
-      await SecureSocket.connect(
-        host,
+      socket = await Socket.connect(
+        ip,
         port,
         timeout: const Duration(seconds: 4),
-        onBadCertificate: (_) => true,
       );
-      return ProbeOutcome(true, 'TLS OK', watch.elapsedMilliseconds);
+      await SecureSocket.secure(
+        socket,
+        host: host,
+        onBadCertificate: (_) => true,
+      ).timeout(const Duration(seconds: 4));
+      return ProbeOutcome(true, 'TLS OK ($ip)', watch.elapsedMilliseconds);
     } on TimeoutException {
       return ProbeOutcome.drop();
     } on HandshakeException {
@@ -147,6 +210,8 @@ class ConnectivityProbe {
       return ProbeOutcome.fail('$e');
     } catch (e) {
       return ProbeOutcome.fail('$e');
+    } finally {
+      socket?.destroy();
     }
   }
 
@@ -237,6 +302,47 @@ class ConnectivityProbe {
       return const ProbeOutcome(false, 'PING dead (no reply)');
     } catch (e) {
       return ProbeOutcome.fail('$e');
+    }
+  }
+
+  /// HTTPS fetched through the app's own local mixed proxy — while connected,
+  /// the exact chain a browser rides (sniffing → routing → the MITM decrypt →
+  /// the fronting repack → out). With [caCertPem] the client trusts only that
+  /// CA, like an Android browser after the certificate install: an answer from
+  /// an MITM'd URL proves pages will open, and a handshake failure there puts
+  /// the blame on the certificate, not the path. Any HTTP status proves the
+  /// forwarding works (like the worker probe).
+  static Future<SpeedOutcome> tunnelFetch(
+    Uri uri, {
+    String? caCertPem,
+    String? proxy,
+  }) async {
+    SecurityContext? context;
+    if (caCertPem != null) {
+      context = SecurityContext()..setTrustedCertificatesBytes(utf8.encode(caCertPem));
+    }
+    final client = HttpClient(context: context)
+      ..connectionTimeout = const Duration(seconds: 6);
+    if (proxy != null) client.findProxy = (_) => proxy;
+    final watch = Stopwatch()..start();
+    try {
+      final request = await client.getUrl(uri).timeout(const Duration(seconds: 10));
+      final response = await request.close().timeout(const Duration(seconds: 10));
+      var bytes = 0;
+      await for (final chunk in response) {
+        bytes += chunk.length;
+        if (bytes > 1 << 20) break;
+      }
+      return SpeedOutcome(
+        ok: true,
+        ttfbMs: watch.elapsedMilliseconds,
+        bytes: bytes,
+        httpStatus: response.statusCode,
+      );
+    } catch (e) {
+      return SpeedOutcome(ok: false, error: '$e');
+    } finally {
+      client.close(force: true);
     }
   }
 }

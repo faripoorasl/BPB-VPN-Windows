@@ -277,6 +277,18 @@ class VpnChannel {
     }
   }
 
+  /// Domain Fronting's CA certificate (PEM) as stored on the device, or null.
+  /// Windows keeps it in the system store already (certutil), so there the
+  /// tunnel probe just trusts the system roots.
+  static Future<String?> readMitmCa() async {
+    if (_isWindows) return null;
+    try {
+      return await _methods.invokeMethod<String>('readMitmCa');
+    } on PlatformException {
+      return null;
+    }
+  }
+
   static Future<void> saveMitmCa(MitmCa ca) async {
     if (_isWindows) return WindowsVpnChannel.saveMitmCa(ca);
     return _methods.invokeMethod('saveMitmCa', {'cert': ca.cert, 'key': ca.key});

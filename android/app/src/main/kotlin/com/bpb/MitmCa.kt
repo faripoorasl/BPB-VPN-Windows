@@ -28,6 +28,11 @@ object MitmCa {
     fun exists(activity: Activity): Boolean =
         File(activity.filesDir, CERT).isFile && File(activity.filesDir, KEY).isFile
 
+    /** The CA certificate (PEM) from the app's storage, or null — the Diagnostics tunnel
+     *  probe builds its client trust from it (the key never leaves the app). */
+    fun readCert(activity: Activity): String? =
+        File(activity.filesDir, CERT).takeIf { it.isFile }?.readText()
+
     /**
      * Is the CA actually in the device's trust store? Installing it is manual (Settings), and
      * the app's own TrustManager doesn't see user CAs (the network security config), so the
