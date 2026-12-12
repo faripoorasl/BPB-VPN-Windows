@@ -47,6 +47,24 @@ class _StatusCardState extends State<StatusCard> {
     super.dispose();
   }
 
+  /// Domain Fronting on Android: installs the CA (the file lands in Downloads and
+  /// Settings opens), then reports where it went — the install itself finishes there.
+  Future<void> _installMitmCa(BuildContext context) async {
+    final state = AppScope.read(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final saved = await state.installMitmCa();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          saved == null
+              ? "The certificate install screen opened. Finish there, then check again."
+              : "bpb-cert.crt saved to $saved — install it from Settings → Security → "
+                  "CA certificates, then check again.",
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = AppScope.of(context);
@@ -151,6 +169,33 @@ class _StatusCardState extends State<StatusCard> {
                                 style: theme.textTheme.bodySmall?.copyWith(
                                   color: muted,
                                 ),
+                              ),
+                            ],
+                            if (state.mitmCaUntrusted) ...[
+                              const SizedBox(height: 6),
+                              Text(
+                                "Pages on Google, Meta, Reddit and Fastly-hosted sites "
+                                "stay closed until the browser trusts Domain Fronting's "
+                                "certificate (Android installs it in Settings).",
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: muted,
+                                ),
+                              ),
+                              Row(
+                                children: [
+                                  TextButton(
+                                    onPressed: () => _installMitmCa(context),
+                                    child: const Text('Install certificate'),
+                                  ),
+                                  TextButton(
+                                    onPressed: () {
+                                      unawaited(
+                                        AppScope.read(context).refreshMitmCaTrust(),
+                                      );
+                                    },
+                                    child: const Text("I've installed it — check"),
+                                  ),
+                                ],
                               ),
                             ],
                           ],

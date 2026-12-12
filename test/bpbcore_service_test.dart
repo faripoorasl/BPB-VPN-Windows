@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 
@@ -345,6 +346,106 @@ void main() {
     print('[fronting] measureDelay error: ${delay.error} result: ${delay.result}');
     expect(delay.error ?? '', isNot(contains('x509')),
         reason: 'the self-test trusts the app\'s own MITM CA');
+
+    // A real browser goes through the mixed inbound (CONNECT), not core.Dial: the
+    // MITM'd sites (google/meta/fastly/reddit/cnn/buzzfeed — most of the web) then
+    // present the CA-issued certificate to the CLIENT's trust store. A browser that
+    // trusts the CA opens the page; one that doesn't (an Android device without the
+    // manual certificate install) gets a TLS error on exactly those sites.
+    Future<HttpClientResponse> open(
+      HttpClient client, {
+      bool drain = true,
+    }) async {
+      client.findProxy = (uri) => 'PROXY 127.0.0.1:10808';
+      final request = await client.getUrl(Uri.parse('https://www.google.com/generate_204'));
+      final response = await request.close().timeout(const Duration(seconds: 20));
+      if (drain) await response.drain<void>();
+      return response;
+    }
+
+    final trusting = HttpClient(
+      context: SecurityContext()..setTrustedCertificatesBytes(utf8.encode(ca.cert)),
+    );
+    try {
+      final response = await open(trusting);
+      expect(response.statusCode, 204,
+          reason: 'a browser that trusts the CA opens MITM\'d pages end to end');
+    } finally {
+      trusting.close();
+    }
+
+    final plain = HttpClient();
+    try {
+      final response = await open(plain);
+      await response.drain<void>();
+      fail('a browser without the CA installed must not open MITM\'d sites '
+          '(got status ${response.statusCode})');
+    } on HandshakeException {
+      // The expected failure: the certificate is signed by the app's own CA.
+    } finally {
+      plain.close();
+    }
+
+    // The browser's DNS queries arrive as UDP:53 packets (from the TUN in VPN mode;
+    // the same port-53 rule, reached here through a SOCKS5 UDP associate). The core's
+    // DNS module must answer them through the fronted DoH, or no page opens at all.
+    Uint8List dnsQuery(String name, int id) {
+      final header = [id >> 8 & 0xff, id & 0xff, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+      final labels = <int>[];
+      for (final part in name.split('.')) {
+        labels.add(part.length);
+        labels.addAll(part.codeUnits);
+      }
+      labels.add(0);
+      return Uint8List.fromList([...header, ...labels, 0, 1, 0, 1]);
+    }
+
+    final socks = await Socket.connect('127.0.0.1', 10808);
+    try {
+      final received = <int>[];
+      socks.listen(received.addAll);
+      Future<List<int>> readN(int n, [int seconds = 5]) async {
+        final start = received.length;
+        final deadline = DateTime.now().add(Duration(seconds: seconds));
+        while (DateTime.now().isBefore(deadline)) {
+          if (received.length >= start + n) break;
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+        return received.sublist(start);
+      }
+
+      socks.add([5, 1, 0]); // SOCKS5, no auth
+      final greeting = await readN(2);
+      expect(greeting.take(2), [5, 0], reason: 'the mixed inbound speaks SOCKS5');
+      socks.add([5, 3, 0, 1, 0, 0, 0, 0, 0, 0]); // UDP associate, 0.0.0.0:0
+      final associate = await readN(10);
+      expect(associate.take(2), [5, 0]);
+      final relayPort = (associate[8] << 8) | associate[9];
+
+      final udp = await RawDatagramSocket.bind('127.0.0.1', 0);
+      final id = 0x4242;
+      final answer = Completer<Datagram>();
+      final events = udp.listen((event) {
+        final datagram = udp.receive();
+        if (datagram != null && !answer.isCompleted) answer.complete(datagram);
+      });
+      udp.send(
+        [0, 0, 0, 1, 8, 8, 8, 8, 0, 53, ...dnsQuery('www.wikipedia.org', id)],
+        InternetAddress('127.0.0.1'),
+        relayPort,
+      );
+      final datagram = await answer.future.timeout(const Duration(seconds: 10));
+      events.cancel();
+      udp.close();
+      expect(datagram.data.length, greaterThan(10),
+          reason: 'the core answers UDP DNS queries');
+      // Strip the SOCKS UDP header (2 RSV + 1 FRAG + 1 ATYP + 4 IP + 2 port).
+      final dns = datagram.data.sublist(10);
+      expect(dns[0] << 8 | dns[1], id, reason: 'the answer matches the query');
+      expect(dns[3] & 0x0f, 0, reason: 'RCODE NOERROR — the DNS loop works');
+    } finally {
+      socks.destroy();
+    }
 
     await client.request('stop');
     final stopDeadline = DateTime.now().add(const Duration(seconds: 20));

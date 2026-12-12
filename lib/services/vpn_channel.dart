@@ -265,6 +265,18 @@ class VpnChannel {
     return await _methods.invokeMethod<bool>('mitmCaExists') ?? false;
   }
 
+  /// Does the device's browser actually trust Domain Fronting's CA? Windows gets it from
+  /// certutil at setup, so the file's existence is the sign; Android installs it by hand in
+  /// Settings, and only the device's own CA store knows.
+  static Future<bool> mitmCaInstalled() async {
+    if (_isWindows) return WindowsVpnChannel.mitmCaExists();
+    try {
+      return await _methods.invokeMethod<bool>('mitmCaInstalled') ?? false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   static Future<void> saveMitmCa(MitmCa ca) async {
     if (_isWindows) return WindowsVpnChannel.saveMitmCa(ca);
     return _methods.invokeMethod('saveMitmCa', {'cert': ca.cert, 'key': ca.key});

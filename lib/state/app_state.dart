@@ -142,6 +142,14 @@ class AppState extends ChangeNotifier {
   /// stored Transport to H2 before connecting: shown on the status card until it changes.
   String? masqueTransportNote;
 
+  /// Domain Fronting: whether the device's browser actually trusts the CA — Android
+  /// installs it by hand in Settings, and until it does, the MITM'd sites (Google, Meta,
+  /// Fastly-hosted, Reddit, …) stay closed in the browser even though the connection and
+  /// its ping work. Checked once per connection; null = not checked / not relevant
+  /// (Windows gets the CA from certutil at setup).
+  bool? mitmCaTrusted;
+  bool get mitmCaUntrusted => mitmCaTrusted == false;
+
   /// The setup wizard is installing or showing its last page: keep it on screen even
   /// though a worker now exists.
   bool setupInProgress = false;
@@ -632,6 +640,7 @@ class AppState extends ChangeNotifier {
         unawaited(refreshMyIps());
         unawaited(_shieldSelfCheck());
         unawaited(refreshUsage());
+        unawaited(_checkMitmCaTrust());
         _redeployDue(); // The API may only be reachable through the tunnel.
       }
     } else {
@@ -641,11 +650,29 @@ class AppState extends ChangeNotifier {
         pingMs = null;
         needsReconnect = false;
         _shieldFixTried = false;
+        mitmCaTrusted = null;
         unawaited(refreshMyIps()); // Fetch local ISP IP when disconnected
       }
     }
     notifyListeners();
   }
+
+  /// Whether the device's browser trusts Domain Fronting's CA: Android installs it by
+  /// hand in Settings, and until it does the MITM'd sites stay closed in the browser
+  /// (the connection itself, and its ping, work regardless — the core trusts its own CA).
+  Future<void> _checkMitmCaTrust() async {
+    if (mode != ConnectionMode.serverless ||
+        serverlessMode != ServerlessMode.domainFronting) {
+      mitmCaTrusted = null;
+      notifyListeners();
+      return;
+    }
+    mitmCaTrusted = await VpnChannel.mitmCaInstalled();
+    notifyListeners();
+  }
+
+  /// Re-checks after the user installs the CA (the status card's button).
+  Future<void> refreshMitmCaTrust() => _checkMitmCaTrust();
 
   /// Stores the SSH server's key, or forgets it with null. Not a setting the user changed, so it
   /// doesn't flag "reconnect needed" like [write] does.

@@ -13,6 +13,8 @@ import android.provider.Settings
 import android.security.KeyChain
 import android.util.Base64
 import java.io.File
+import java.security.KeyStore
+import java.security.cert.X509Certificate
 
 /**
  * Domain Fronting's CA (made by the app, see lib/services/mitm_ca.dart): bpb-cert.crt and
@@ -25,6 +27,22 @@ object MitmCa {
 
     fun exists(activity: Activity): Boolean =
         File(activity.filesDir, CERT).isFile && File(activity.filesDir, KEY).isFile
+
+    /**
+     * Is the CA actually in the device's trust store? Installing it is manual (Settings), and
+     * the app's own TrustManager doesn't see user CAs (the network security config), so the
+     * check goes to Android's own CA store, which holds both the system's and the user's.
+     * The CA's subject carries "BPB MITM CA" (MitmCa.generate in Dart).
+     */
+    fun isTrusted(activity: Activity): Boolean = try {
+        val store = KeyStore.getInstance("AndroidCAStore").apply { load(null) }
+        store.aliases().toList().any { alias ->
+            (store.getCertificate(alias) as? X509Certificate)
+                ?.subjectX500Principal?.name?.contains("BPB MITM CA") == true
+        }
+    } catch (e: Exception) {
+        false
+    }
 
     fun save(activity: Activity, cert: String, key: String) {
         File(activity.filesDir, KEY).writeText(key)

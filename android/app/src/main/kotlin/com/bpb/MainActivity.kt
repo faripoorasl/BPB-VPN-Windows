@@ -305,6 +305,7 @@ class MainActivity : FlutterActivity() {
             }
             "installedApps" -> runInBackground(result) { installedApps() }
             "mitmCaExists" -> runInBackground(result) { MitmCa.exists(this) }
+            "mitmCaInstalled" -> runInBackground(result) { MitmCa.isTrusted(this) }
             "startSetupTor" -> runInBackground(result) {
                 SetupTor.start(this, call.argument<List<String>>("bridges") ?: emptyList())
                 SetupTor.HTTP_PORT
