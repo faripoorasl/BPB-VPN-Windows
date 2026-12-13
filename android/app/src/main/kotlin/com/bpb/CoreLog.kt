@@ -14,7 +14,8 @@ import java.util.TimeZone
  * The logs shown on the app's log page, one file each, cleared on every connect:
  * - [XRAY]: Xray's error and access logs, which Xray writes itself (see [attach]);
  * - [TOR]: Tor's own log (torrc `Log notice file`);
- * - [PSIPHON]: Psiphon's output, copied as is.
+ * - [PSIPHON]: Psiphon's output, copied as is;
+ * - [DPI]: the DPI-bypass core's output (ciadpi), copied as is.
  * Only the app's own few status lines are added to them (see [append]).
  */
 object CoreLog {
@@ -22,7 +23,8 @@ object CoreLog {
     const val XRAY = "xray"
     const val TOR = "tor"
     const val PSIPHON = "psiphon"
-    val ALL = listOf(XRAY, TOR, PSIPHON)
+    const val DPI = "dpi"
+    val ALL = listOf(XRAY, TOR, PSIPHON, DPI)
 
     fun file(context: Context, log: String = XRAY) = File(context.filesDir, "$log.log")
 

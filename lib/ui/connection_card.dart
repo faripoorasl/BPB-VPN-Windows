@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
@@ -49,14 +51,20 @@ class ConnectionCard extends StatelessWidget {
     final isServerlessDns =
         state.mode == ConnectionMode.serverless &&
         state.serverlessMode == ServerlessMode.dns;
+    // DPI core mode: the core is the connection, no exit node to choose.
+    final isServerlessDpi =
+        state.mode == ConnectionMode.serverless &&
+        state.serverlessMode == ServerlessMode.dpi;
     // The standalone Psiphon and Tor types have no exit node to choose: only region can change.
     final hasExitNode =
         state.mode != ConnectionMode.psiphon &&
         state.mode != ConnectionMode.tor &&
-        !isServerlessDns;
+        !isServerlessDns &&
+        !isServerlessDpi;
     final nodes = switch (state.mode) {
-      ConnectionMode.serverless => state.serverlessMode ==
-              ServerlessMode.domainFronting
+      ConnectionMode.serverless => isServerlessDpi
+          ? [ExitNode.worker]
+          : state.serverlessMode == ServerlessMode.domainFronting
           ? [ExitNode.worker, ExitNode.psiphon]
           : [ExitNode.worker, ExitNode.psiphon, ExitNode.tor],
       // The chain proxy is an exit node once there's one the type can carry (Settings → Chain proxies).
@@ -267,7 +275,11 @@ class _ModeSelector extends StatelessWidget {
     }
     if (state.mode == ConnectionMode.serverless) {
       return ChipMenu(
-        values: ServerlessMode.values,
+        // The DPI core ships only in the Android build: no libbyedpi.so on Windows.
+        values: [
+          for (final m in ServerlessMode.values)
+            if (m != ServerlessMode.dpi || !Platform.isWindows) m,
+        ],
         selected: state.serverlessMode,
         label: (v) => v.label,
         onSelected: state.setServerlessMode,

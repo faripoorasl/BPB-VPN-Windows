@@ -46,6 +46,7 @@
 
 # Native helpers
 !/psiphon/**
+!/byedpi/**
 !/core/**
 /core/.bin/
 /core/bpbcore

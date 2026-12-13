@@ -84,6 +84,7 @@ class VpnChannel {
     String? torBridge,
     List<String> torCustomBridges = const [],
     Map<String, dynamic>? psiphonConfig,
+    String? dpiArgs,
     String? sshConfig,
     bool browserDialer = false,
     bool verifyConnection = false,
@@ -129,6 +130,8 @@ class VpnChannel {
       'torCustomBridges': torCustomBridges,
       // Psiphon config fields for the mode, added to the app's psiphon_config.json (see PsiphonExit.kt).
       'psiphonConfig': psiphonConfig == null ? null : jsonEncode(psiphonConfig),
+      // The DPI-bypass core's desync args (see DpiExit.kt); null means its default preset.
+      'dpiArgs': dpiArgs,
       'sshConfig': sshConfig,
       // Worker's Browser Dialer: Xray's WebSockets are opened by a WebView (see BrowserDialer.kt).
       'browserDialer': browserDialer,

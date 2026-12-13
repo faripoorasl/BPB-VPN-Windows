@@ -218,6 +218,9 @@ class BpbVpnService : VpnService() {
         when (exit) {
             "psiphon" -> PsiphonExit.start(this, options.exitRegion, options.exitDirect, options.psiphonConfig)
             "tor" -> TorExit.start(this, options.exitRegion, options.exitDirect, options.torBridge, options.torCustomBridges)
+            // The DPI-bypass core is the connection itself (Serverless → DPI core): its SOCKS5
+            // is what Xray's proxy outbound dials, started once Xray is up like the exits.
+            "byedpi" -> DpiExit.start(this, options.dpiArgs ?: "")
             // SSH SOCKS is owned by the Go controller and started with Xray.
             "ssh" -> Unit
             else -> throw IllegalStateException("Unknown exit: $exit")

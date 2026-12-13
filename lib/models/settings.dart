@@ -654,11 +654,16 @@ class ServerlessSettings {
   /// DNS mode configuration
   final ServerlessDnsSettings dnsSettings;
 
+  /// DPI core (byedpi) desync args, one CLI string for ciadpi (see DpiExit.kt). Blank means
+  /// the core's default preset (disorder + auto-retry + tlsrec).
+  final String dpiArgs;
+
   const ServerlessSettings({
     this.fragments = const [Fragment()],
     this.udpNoises = Profile.defaultUdpNoises,
     this.udpNoiseReset = Profile.defaultUdpNoiseReset,
     this.dnsSettings = const ServerlessDnsSettings(),
+    this.dpiArgs = '',
   });
 
   static ServerlessSettings parse(Object? v) {
@@ -679,6 +684,7 @@ class ServerlessSettings {
           : d.udpNoises,
       udpNoiseReset: Range.parse(j['udpNoiseReset'], d.udpNoiseReset),
       dnsSettings: ServerlessDnsSettings.parse(j['dnsSettings']),
+      dpiArgs: j['dpiArgs'] is String ? j['dpiArgs'] as String : d.dpiArgs,
     );
   }
 
@@ -687,6 +693,7 @@ class ServerlessSettings {
     'udpNoises': udpNoises.map((n) => n.toJson()).toList(),
     'udpNoiseReset': udpNoiseReset.toJson(),
     'dnsSettings': dnsSettings.toJson(),
+    'dpiArgs': dpiArgs,
   };
 }
 

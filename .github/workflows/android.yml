@@ -75,6 +75,11 @@ jobs:
           ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
         run: bash scripts/build_psiphon.sh
 
+      - name: DPI-bypass core (byedpi, built from source with the NDK)
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+        run: bash scripts/build_byedpi.sh
+
       - name: Tor and lyrebird (Tor Project's expert bundles, hash-checked)
         run: bash scripts/fetch_tor.sh
 

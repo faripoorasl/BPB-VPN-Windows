@@ -342,6 +342,48 @@ void main() {
   );
 
   test(
+    'Serverless DPI core: the proxy outbound is the local byedpi SOCKS5, DNS like packet mode',
+    () async {
+      DeviceSettings device(String mode, String exit) =>
+          DeviceSettings.fromJson({
+            'connection': {'serverlessMode': mode},
+            'exit': {'node': exit},
+          });
+      // The core is the connection: no exit node rides over it, whatever the
+      // Serverless exit node is set to.
+      expect(
+        XrayConfigBuilder.exitFor(
+          ConnectionMode.serverless,
+          device('dpi', 'psiphon'),
+          const [],
+        ),
+        ExitNode.worker,
+      );
+
+      final c = (await builder({}, {
+        'connection': {'serverlessMode': 'dpi'},
+      }).build(ConnectionMode.serverless)).config;
+      final proxy = (c['outbounds'] as List).cast<Map>().firstWhere(
+        (o) => o['tag'] == 'proxy',
+      );
+      expect(proxy['protocol'], 'socks');
+      expect(proxy['settings'], {
+        'address': '127.0.0.1',
+        'port': XrayConfigBuilder.dpiPort,
+      });
+      // DNS like packet mode: DoH with direct-IP bootstraps, never the device's
+      // resolver (its answers are poisoned).
+      final dnsServers = (c['dns']['servers'] as List).cast<Map>();
+      expect(dnsServers.where((s) => s['tag'] == 'remote-dns'), hasLength(2));
+      // No decrypting inbounds and no exit inbound: nothing is intercepted here,
+      // apps that pin certificates ride it like the browser does.
+      final tags = (c['inbounds'] as List).cast<Map>().map((i) => i['tag']);
+      expect(tags.where((t) => '$t'.contains('tls-decrypt')), isEmpty);
+      expect(tags, isNot(contains('psiphon-in')));
+    },
+  );
+
+  test(
     'custom CDN addresses only with the switch on, with their own host and SNI',
     () async {
       Future<List<Map>> cdnProxies(Map<String, dynamic> customCdn) async {

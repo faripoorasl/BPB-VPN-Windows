@@ -98,12 +98,14 @@ enum MasqueVariant {
   };
 }
 
-/// Serverless configs: packet obfuscation (TLS fragmentation for TCP and UDP noise), or
-/// MITM domain fronting (browsers only: it decrypts their TLS with the app's own CA,
-/// see MitmCa).
+/// Serverless configs: packet obfuscation (TLS fragmentation for TCP and UDP noise), the
+/// DPI-bypass core (ciadpi desyncs every connection itself: split, disorder, fake packets —
+/// nothing decrypted, so apps ride it too), or MITM domain fronting (browsers only: it
+/// decrypts their TLS with the app's own CA, see MitmCa).
 enum ServerlessMode {
   dns('DNS'),
   packet('Packet'),
+  dpi('DPI core'),
   domainFronting('Domain Fronting');
 
   final String label;
@@ -179,6 +181,15 @@ class XrayConfigBuilder {
   /// The exit process's DNS server, the remote DNS of the Psiphon / Tor types: Tor's DNSPort,
   /// or Psiphon's own resolver (psiphon/dns.go).
   static const exitDnsPort = 10830;
+
+  /// The DPI-bypass core's SOCKS5 (see ExitProcess.kt, DpiExit.kt): the proxy outbound of the
+  /// Serverless DPI-core mode dials it, and ciadpi desyncs every connection itself.
+  static const dpiPort = 10831;
+
+  /// The DPI core's default desync preset (DpiExit.kt keeps the same string as its fallback):
+  /// byedpi's own example combo — disorder the ClientHello, re-send it whole on timeout or
+  /// reset, and split it across TLS records so the DPI sees no full SNI.
+  static const dpiDefaultArgs = '--disorder 1 --auto=torst --tlsrec 1+s';
 
   final Profile profile;
   final DeviceSettings device;
@@ -312,6 +323,12 @@ class XrayConfigBuilder {
     if (mode == ConnectionMode.tor) return ExitNode.tor;
     if (mode == ConnectionMode.serverless &&
         serverlessModeOf(device) == ServerlessMode.dns) {
+      return ExitNode.worker;
+    }
+    if (mode == ConnectionMode.serverless &&
+        serverlessModeOf(device) == ServerlessMode.dpi) {
+      // The DPI core is the connection: no exit process or chain rides over it, whatever the
+      // Serverless exit node is set to.
       return ExitNode.worker;
     }
     final node = device.exitNodeFor(mode.name);
@@ -500,6 +517,7 @@ class XrayConfigBuilder {
         ServerlessMode.domainFronting => _buildDomainFronting(),
         ServerlessMode.dns => _buildServerlessDns(),
         ServerlessMode.packet => _buildServerlessPacket(),
+        ServerlessMode.dpi => _buildServerlessDpi(),
       };
     }
     if (_exitType) {
@@ -723,6 +741,28 @@ class XrayConfigBuilder {
     final config = await _buildConfig(
       outbounds: [
         _freedomOutbound('proxy', isFragment: true, isUdpNoise: true),
+      ],
+      isBalancer: false,
+      isServerlessPacket: true,
+      outboundAddrs: const [],
+    );
+    return XrayBuild(config);
+  }
+
+  /// Serverless through the DPI-bypass core: ciadpi (byedpi, shipped as libbyedpi.so) serves
+  /// SOCKS5 on [dpiPort] and desyncs every connection itself — split, disorder and fake
+  /// packets, the tricks TLS fragmentation alone can't do (see [ServerlessMode.dpi]). Nothing
+  /// is decrypted, so apps that pin certificates (Instagram, YouTube) ride it like the
+  /// browser does. DNS like the packet mode: DoH with direct-IP bootstraps, never the
+  /// device's resolver (its answers are poisoned here).
+  Future<XrayBuild> _buildServerlessDpi() async {
+    final config = await _buildConfig(
+      outbounds: [
+        {
+          'tag': 'proxy',
+          'protocol': 'socks',
+          'settings': {'address': '127.0.0.1', 'port': dpiPort},
+        },
       ],
       isBalancer: false,
       isServerlessPacket: true,

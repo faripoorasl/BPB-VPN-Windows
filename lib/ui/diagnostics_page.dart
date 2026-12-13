@@ -454,10 +454,12 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
           false,
           "Apps can't ride the MITM: Instagram, Facebook and the YouTube app "
           'pin certificates and Android apps never trust the installed CA, so '
-          'their HTTPS fails while browser pages open. Give the apps an exit: '
+          'their HTTPS fails while browser pages open. Two ways out: '
           'Settings → Exit node → Psiphon (the one exit the fronting can '
           'carry) — from then on nothing is decrypted, the certificate stops '
-          'mattering, and the apps work.',
+          'mattering, and the apps work; or leave the fronting to the browser '
+          'and connect as Serverless → DPI core, the bundled byedpi engine '
+          'that desyncs every connection itself (nothing decrypted either).',
         ),
       );
     }

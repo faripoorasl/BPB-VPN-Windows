@@ -656,6 +656,26 @@ class SettingsPage extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 16),
+          SettingsCard(
+            children: [
+              TextPref(
+                'serverless.dpiArgs',
+                'DPI core args',
+                multiline: true,
+                allowEmpty: true,
+                icon: Symbols.shuffle_rounded,
+                help:
+                    'DPI core mode: the desync flags of the bundled ciadpi '
+                    '(byedpi) core, exactly like its command line. Empty keeps '
+                    'the default: ${XrayConfigBuilder.dpiDefaultArgs} — '
+                    'disorder the ClientHello, resend it whole on timeout or '
+                    'reset, and split it across TLS records. Different ISPs '
+                    'answer to different tricks: --fake -1 --ttl 8, '
+                    '--split 1+s, --tlsrec 3+s, --oob +s, --udp-fake 2.',
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
           SettingsCard(children: [const _MitmCaTile()]),
 
           const SectionHeader('Routing'),

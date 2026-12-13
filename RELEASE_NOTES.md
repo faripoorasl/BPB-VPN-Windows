@@ -1,3 +1,21 @@
+# BPB VPN 1.5.8 for Android
+
+فیچر جدید اتصال: **Serverless → DPI core** — موتور آزمایش‌شده‌ی byedpi (ciadpi) با جعبه‌ابزار کامل دورزدن DPI، بدون سرور، بدون MITM، بدون گواهی؛ برای اپلیکیشن‌ها (اینستاگرام، یوتوب و بقیه).
+
+## مود جدید «DPI core»
+- هسته‌ی ciadpi نسخه v0.17.3 (پروژه‌ی byedpi، لایسنس MIT — همان موتور اپ‌های شناخته‌شده‌ی ByeDPIAndroid و ByeByeDPI) از سورس با NDK بیلد و به‌صورت libbyedpi.so در هر سه ABI حمل می‌شود؛ به‌عنوان یک پروسه‌ی محلی مثل Psiphon/Tor اجرا می‌شود (ExitProcess مشترک، لاگ جدید «DPI core» در صفحه‌ی Logs).
+- ترافیک همه‌ی اپ‌ها (TCP و UDP) به SOCKS5 محلی روی 127.0.0.1:10831 می‌رود و هسته خودش هر اتصال را «desync» می‌کند: تکه‌تکه‌کردن ClientHello (split)، به‌هم‌ریختن قطعات (disorder)، بسته‌ی جعلی با TTL (fake)، شکستن رکورد TLS (tlsrec) و تلاش مجدد خودکار روی timeout/reset (--auto=torst) — ترفندهایی که فرگمنتِ Xray به‌تنهایی ندارد.
+- هیچ‌چیز رمزگشایی نمی‌شود: اپ‌هایی که گواهی پین می‌کنند دقیقاً مثل مرورگر از تونل می‌گذرند. DNS مثل Packet mode با DoH و bootstrap مستقیم IP (پاسخ‌های پویزن‌شده‌ی resolver دستگاه کنار گذاشته می‌شود).
+- پیش‌فرض: `--disorder 1 --auto=torst --tlsrec 1+s` (مثال خود byedpi). برای ISPهای مختلف در Settings → Serverless → «DPI core args» قابل تغییر است؛ نمونه‌ها در راهنمای همان فیلد (--fake -1 --ttl 8، --split 1+s، --oob +s، --udp-fake 2 و…).
+- Exit node برای این مود معنا ندارد (هسته = خود اتصال) و در ویندوز این گزینه نمایش داده نمی‌شود (باینری اندرویدی است).
+
+## به‌روزرسانی‌های دیگر
+- ردیف «اپ‌ها نمی‌توانند از MITM» در بخش Domain Fronting (CA) حالا هر دو راه را می‌گوید: خروجی Psiphon، یا اتصال جدید Serverless → DPI core.
+- تست رگرسیون جدید: outbound پروکسی = SOCKS5 محلی روی dpiPort، DNS دو رکورد DoH، بدون هیچ inbound رمزگشایی؛ و قفل شدن exitFor (هیچ exit ای روی DPI core سوار نمی‌شود، حتی اگر Exit node قبلاً Psiphon بود).
+- CI: مرحله‌ی جدید «DPI-bypass core (byedpi, built from source with the NDK)» قبل از پکیج APK.
+
+Version 1.5.8+31.
+
 # BPB VPN 1.5.7 for Android
 
 چرا اپلیکیشن اینستاگرام (و یوتوب) در حالت Domain Fronting باز نمی‌شوند — ردیف تشخیصی «اپ‌ها و MITM» و نسخه‌ی سبز آن با خروجی Psiphon.

@@ -813,16 +813,25 @@ class AppState extends ChangeNotifier {
     final dnsMode =
         mode == ConnectionMode.serverless &&
         serverlessMode == ServerlessMode.dns;
+    // The DPI core is the connection's engine: its process must start with Xray (no exit
+    // inbound involved), and its args come from the serverless settings. Android only: the
+    // core ships in the Android build.
+    final dpiMode =
+        mode == ConnectionMode.serverless &&
+        serverlessMode == ServerlessMode.dpi &&
+        Platform.isAndroid;
     // SSH is the connection; a selected Tor / Psiphon exit runs through its Xray inbound.
     final exit = dnsMode
         ? null
+        : dpiMode
+        ? 'byedpi'
         : exitType?.name ??
               const [
                 'psiphon',
                 'tor',
               ].where((name) => hasInbound('$name-in')).firstOrNull;
     // The Psiphon / Tor types are already named after their exit.
-    final exitInRemark = exit != null && exitType == null;
+    final exitInRemark = exit != null && exitType == null && exit != 'byedpi';
     await VpnChannel.start(
       config: build.config,
       // Shown after the app name in the notification header: "BPB · Fragment · Psiphon".
@@ -844,6 +853,11 @@ class AppState extends ChangeNotifier {
       torCustomBridges: profile.tor.bridges,
       psiphonConfig: exit == 'psiphon'
           ? XrayConfigBuilder.psiphonConfigFor(mode, device)
+          : null,
+      dpiArgs: dpiMode
+          ? (profile.serverless.dpiArgs.trim().isEmpty
+                ? XrayConfigBuilder.dpiDefaultArgs
+                : profile.serverless.dpiArgs.trim())
           : null,
       sshConfig: mode == ConnectionMode.ssh
           ? jsonEncode(profile.ssh.toJson())
