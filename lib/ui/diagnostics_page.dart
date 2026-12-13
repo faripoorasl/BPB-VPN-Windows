@@ -42,6 +42,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     });
     try {
       await _probeDns();
+      await _probeCa();
       await _probeBaseline();
       await _probeWorker();
       await _probeMasque();
@@ -282,6 +283,9 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       consumer,
     ]) {
       final tls = await ConnectivityProbe.tlsHandshake(name);
+      // These SNI-only names have no public A record at all (checked against
+      // Cloudflare's own DNS) — an unresolvable row informs, it doesn't blame.
+      final info = tls.detail.startsWith('UNRESOLVED');
       ConnectPlan? plan;
       if (tls.ok) {
         if (name == 'masque.cloudflareclient.com') {
@@ -309,7 +313,15 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
           );
         }
       }
-      _add('MASQUE', DiagRecord(tls.ok, 'TLS by name $name -> ${tls.detail}', plan: plan));
+      _add(
+        'MASQUE',
+        DiagRecord(
+          tls.ok,
+          'TLS by name $name -> ${tls.detail}',
+          plan: plan,
+          info: info,
+        ),
+      );
     }
   }
 
@@ -338,6 +350,42 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     );
   }
 
+  /// The Domain Fronting certificate: the one chain element the browser itself
+  /// must accept, and the whole story behind "pings but pages stay closed" —
+  /// so it gets its own section, verdicted even while disconnected.
+  Future<void> _probeCa() async {
+    const section = 'Domain Fronting (CA)';
+    final exists = await VpnChannel.mitmCaExists();
+    if (!exists) {
+      _add(
+        section,
+        const DiagRecord(
+          false,
+          'No certificate generated yet — it is created on the first Domain '
+          'Fronting connection; then install it (the status card shows how).',
+        ),
+      );
+      return;
+    }
+    final installed = await VpnChannel.mitmCaInstalled();
+    _add(
+      section,
+      installed
+          ? const DiagRecord(
+              true,
+              "Certificate trusted by Android — pages through the MITM'd "
+              'sites (Google, Meta, Fastly-hosted) can decrypt.',
+            )
+          : const DiagRecord(
+              false,
+              "Certificate NOT in the device's trust store — until it is "
+              "installed, every MITM'd page fails TLS while the tunnel is "
+              "up, exactly the 'pings but pages stay closed' sign. Install "
+              'it from the status card, then re-run these tests.',
+            ),
+    );
+  }
+
   /// While connected: rides the app's own local proxy — the exact chain the
   /// browser rides — so "pings but pages stay closed" gets a verdict on-device.
   /// The plain URL tests the general forwarding; the MITM'd URL with the app's
@@ -352,6 +400,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
           false,
           'Connect first — these tests ride the app\'s local proxy: the same '
           'chain the browser rides, certificate included.',
+          info: true,
         ),
       );
       return;
@@ -498,10 +547,16 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
                 for (final record in entry.value)
                   ListTile(
                     leading: Icon(
-                      record.ok
+                      record.info
+                          ? Symbols.info_rounded
+                          : record.ok
                           ? Symbols.check_circle_rounded
                           : Symbols.cancel_rounded,
-                      color: record.ok ? Colors.green.shade600 : scheme.error,
+                      color: record.info
+                          ? scheme.onSurfaceVariant
+                          : record.ok
+                          ? Colors.green.shade600
+                          : scheme.error,
                       size: 22,
                     ),
                     title: Text(record.text, style: const TextStyle(fontSize: 13)),

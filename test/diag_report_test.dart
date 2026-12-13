@@ -112,4 +112,35 @@ void main() {
     expect(r.openPlans, isEmpty);
     expect(r.blockedPlans, isEmpty);
   });
+
+  test('info rows carry [i ] instead of blaming the path', () {
+    final text = report({
+      'MASQUE': const [
+        DiagRecord(true, 'UDP/QUIC 162.159.198.2:443 -> STABLE-ALIVE', plan: h3),
+        DiagRecord(
+          false,
+          'TLS by name masque -> UNRESOLVED — no DNS answer for the name',
+          info: true,
+        ),
+      ],
+      'Tunnel (while connected)': const [
+        DiagRecord(
+          false,
+          "Connect first — these tests ride the app's local proxy",
+          info: true,
+        ),
+      ],
+    }).build();
+
+    expect(text, contains('  [i ] TLS by name masque -> UNRESOLVED'));
+    expect(text, contains('  [i ] Connect first'));
+    expect(text, isNot(contains('[!!] TLS by name masque')));
+    // The informative rows never count a method as blocked: H3 stays open and
+    // the blocked list stays empty.
+    expect(text, contains('  - MASQUE · H3 (QUIC over UDP)'));
+    expect(
+      text,
+      contains('== Tested methods whose path is blocked or silent ==\n  (none)'),
+    );
+  });
 }

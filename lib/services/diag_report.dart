@@ -23,12 +23,15 @@ class ConnectPlan {
 
 /// One probe result row: what was tested, whether the path answered, and —
 /// when the path belongs to a connection method — the plan that uses it.
+/// An [info] row is not a failure: it says something that changes the reading
+/// (a name with no public DNS record, "connect first") and renders neutral.
 class DiagRecord {
   final bool ok;
   final String text;
   final ConnectPlan? plan;
+  final bool info;
 
-  const DiagRecord(this.ok, this.text, {this.plan});
+  const DiagRecord(this.ok, this.text, {this.plan, this.info = false});
 }
 
 /// One line of the connection auto-test as the report shows it.
@@ -86,7 +89,7 @@ class DiagReport {
       b.writeln();
       b.writeln('== ${entry.key} ==');
       for (final r in entry.value) {
-        b.writeln('  ${r.ok ? '[ok]' : '[!!]'} ${r.text}');
+        b.writeln('  ${_marker(r)} ${r.text}');
       }
     }
 
@@ -129,6 +132,11 @@ class DiagReport {
   }
 
   static String _two(int n) => n.toString().padLeft(2, '0');
+
+  /// [ok] for a proven path, [!!] for a blocked one, [i ] for a row that
+  /// informs without blaming the path.
+  static String _marker(DiagRecord r) =>
+      r.info ? '[i ]' : r.ok ? '[ok]' : '[!!]';
 }
 
 extension _PlanDedupe on List<ConnectPlan> {
