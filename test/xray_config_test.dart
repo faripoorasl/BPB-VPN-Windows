@@ -1348,6 +1348,53 @@ void main() {
       );
     });
 
+    test('Psiphon exit: the MITM redirects scope to the exit inbound — user traffic is never decrypted', () async {
+      DeviceSettings device(String mode, String exit) =>
+          DeviceSettings.fromJson({
+            'connection': {'serverlessMode': mode},
+            'exit': {'node': exit},
+          });
+      // Psiphon is the one exit the fronting can carry (it dials fronted
+      // meek); Tor cannot front its own bootstrap, so it stays on the worker.
+      expect(
+        XrayConfigBuilder.exitFor(
+          ConnectionMode.serverless,
+          device('domainFronting', 'psiphon'),
+          const [],
+        ),
+        ExitNode.psiphon,
+      );
+      expect(
+        XrayConfigBuilder.exitFor(
+          ConnectionMode.serverless,
+          device('domainFronting', 'tor'),
+          const [],
+        ),
+        ExitNode.worker,
+      );
+
+      final c = (await builder({}, {
+        ...fronting,
+        'exit': {'node': 'psiphon'},
+      }).build(ConnectionMode.serverless)).config;
+      final redirects = (c['routing']['rules'] as List)
+          .cast<Map>()
+          .where(
+            (r) =>
+                (r['outboundTag'] as String?)?.startsWith('redirect-out-') ??
+                false,
+          )
+          .toList();
+      expect(redirects, isNotEmpty);
+      // The decrypting path serves the exit process's own connections only;
+      // the tun and the mixed inbound (your apps, your browser) never enter
+      // it — apps that pin certificates (Instagram, YouTube) ride the exit.
+      expect(
+        redirects.map((r) => r['inboundTag']).toList(),
+        everyElement(['psiphon-in']),
+      );
+    });
+
     test('proxy mode drops the TUN inbound', () async {
       final c = (await builder({}, {
         ...fronting,

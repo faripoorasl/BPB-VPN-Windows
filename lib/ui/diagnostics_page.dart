@@ -1,3 +1,5 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_symbols_icons/symbols.dart';
@@ -385,6 +387,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
   /// so it gets its own section, verdicted even while disconnected.
   Future<void> _probeCa() async {
     const section = 'Domain Fronting (CA)';
+    final state = AppScope.read(context);
     final exists = await VpnChannel.mitmCaExists();
     if (!exists) {
       _add(
@@ -395,25 +398,69 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
           'Fronting connection; then install it (the status card shows how).',
         ),
       );
+    } else {
+      final installed = await VpnChannel.mitmCaInstalled();
+      _add(
+        section,
+        installed
+            ? const DiagRecord(
+                true,
+                "Certificate trusted by Android — pages through the MITM'd "
+                'sites (Google, Meta, Fastly-hosted) can decrypt.',
+              )
+            : const DiagRecord(
+                false,
+                "Certificate NOT in the device's trust store — until it is "
+                "installed, every MITM'd page fails TLS while the tunnel is "
+                "up, exactly the 'pings but pages stay closed' sign. Install "
+                'it from the status card, then re-run these tests.',
+              ),
+      );
+    }
+    await _probeApps(section, state);
+  }
+
+  /// The certificate wins the browser over but not the apps: Instagram,
+  /// Facebook and the YouTube app pin certificates, and Android apps never
+  /// trust a user-installed CA anyway — a MITM'd handshake fails in them no
+  /// matter what is installed. The Psiphon exit is the one exit the fronting
+  /// can carry, and the certificate stops mattering the moment nothing is
+  /// decrypted: every app rides it as plain traffic through the exit.
+  Future<void> _probeApps(String section, AppState state) async {
+    if (!Platform.isAndroid) return;
+    if (XrayConfigBuilder.serverlessModeOf(state.device) !=
+        ServerlessMode.domainFronting) {
       return;
     }
-    final installed = await VpnChannel.mitmCaInstalled();
-    _add(
-      section,
-      installed
-          ? const DiagRecord(
-              true,
-              "Certificate trusted by Android — pages through the MITM'd "
-              'sites (Google, Meta, Fastly-hosted) can decrypt.',
-            )
-          : const DiagRecord(
-              false,
-              "Certificate NOT in the device's trust store — until it is "
-              "installed, every MITM'd page fails TLS while the tunnel is "
-              "up, exactly the 'pings but pages stay closed' sign. Install "
-              'it from the status card, then re-run these tests.',
-            ),
-    );
+    if (XrayConfigBuilder.exitFor(
+          ConnectionMode.serverless,
+          state.device,
+          const [],
+        ) ==
+        ExitNode.psiphon) {
+      _add(
+        section,
+        const DiagRecord(
+          true,
+          "Apps ride it too: with the Psiphon exit nothing is decrypted — the "
+          "certificate only fronts Psiphon's own connections — so Instagram, "
+          'Facebook and the YouTube app work without it.',
+        ),
+      );
+    } else {
+      _add(
+        section,
+        const DiagRecord(
+          false,
+          "Apps can't ride the MITM: Instagram, Facebook and the YouTube app "
+          'pin certificates and Android apps never trust the installed CA, so '
+          'their HTTPS fails while browser pages open. Give the apps an exit: '
+          'Settings → Exit node → Psiphon (the one exit the fronting can '
+          'carry) — from then on nothing is decrypted, the certificate stops '
+          'mattering, and the apps work.',
+        ),
+      );
+    }
   }
 
   /// While connected: rides the app's own local proxy — the exact chain the
