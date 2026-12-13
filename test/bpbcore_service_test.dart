@@ -308,8 +308,27 @@ void main() {
       }),
     ).build(ConnectionMode.serverless);
 
+    // The browser reaches the tunnel with an IP destination: the OS resolves the
+    // name through the tun's DNS, then dials the IP, and only the ClientHello's
+    // SNI names the site. Emulate those tun semantics with an extra inbound whose
+    // sniffing is routeOnly (the domain routes, the IP destination is preserved),
+    // then ride it with a CONNECT by IP + SNI below.
+    final browserConfig =
+        jsonDecode(jsonEncode(built.config)) as Map<String, dynamic>;
+    (browserConfig['inbounds'] as List).add({
+      'tag': 'test-routonly',
+      'listen': '127.0.0.1',
+      'port': 11808,
+      'protocol': 'mixed',
+      'sniffing': {
+        'enabled': true,
+        'destOverride': ['tls'],
+        'routeOnly': true,
+      },
+    });
+
     final startAnswer = await client.request('start', {
-      'config': jsonEncode(built.config),
+      'config': jsonEncode(browserConfig),
       'remark': 'Fronting test',
       'perAppMode': 'off',
       'apps': <String>[],
@@ -385,6 +404,115 @@ void main() {
     } finally {
       plain.close();
     }
+
+    // The browser path end to end: the destination arrives as an IP and only the
+    // ClientHello's SNI names the site — exactly what the TUN delivers. With the
+    // name as the destination (CONNECT by hostname above) the chain worked even
+    // before the IP-based repack rules; this is the case that used to block.
+    final lookups = await InternetAddress.lookup('www.google.com');
+    expect(lookups, isNotEmpty, reason: 'the test host resolves the site');
+    final tunnelSocket =
+        await RawSocket.connect(InternetAddress.loopbackIPv4, 11808);
+    final received = <int>[];
+    Completer<List<int>>? pendingRead;
+    Completer<void>? pendingWrite;
+    late final StreamSubscription<RawSocketEvent> proxyEvents;
+    proxyEvents = tunnelSocket.listen((event) {
+      switch (event) {
+        case RawSocketEvent.read:
+          final chunk = tunnelSocket.read();
+          if (chunk != null) received.addAll(chunk);
+          // Both SOCKS replies are small single chunks on loopback.
+          final r = pendingRead;
+          if (r != null && received.length >= 2) {
+            pendingRead = null;
+            r.complete(received.toList());
+          }
+        case RawSocketEvent.write:
+          final w = pendingWrite;
+          if (w != null && !w.isCompleted) {
+            pendingWrite = null;
+            w.complete();
+          }
+        default:
+          break;
+      }
+    });
+
+    Future<List<int>> readReply() {
+      final r = Completer<List<int>>();
+      pendingRead = r;
+      return r.future.timeout(const Duration(seconds: 5));
+    }
+
+    Future<void> sendAll(List<int> data) async {
+      var written = 0;
+      while (written < data.length) {
+        final n = tunnelSocket.write(data.sublist(written));
+        if (n > 0) {
+          written += n;
+        } else {
+          final w = Completer<void>();
+          pendingWrite = w;
+          await w.future.timeout(const Duration(seconds: 5));
+        }
+      }
+    }
+
+    await sendAll([5, 1, 0]); // SOCKS5, no auth
+    final greeting = await readReply();
+    expect(greeting.take(2), [5, 0], reason: 'the local proxy speaks SOCKS5');
+    final addr = lookups.first.rawAddress;
+    await sendAll([
+      5, 1, 0, addr.length == 4 ? 1 : 4, ...addr, 443 >> 8 & 0xff, 443 & 0xff,
+    ]);
+    final reply = await readReply();
+    expect(reply[1], 0, reason: 'the proxy CONNECT by IP succeeds');
+
+    // TLS over the tunneled connection: SNI = the site, destination still the IP.
+    final tls = await RawSecureSocket.secure(
+      tunnelSocket,
+      subscription: proxyEvents,
+      host: 'www.google.com',
+      context: SecurityContext()
+        ..setTrustedCertificatesBytes(utf8.encode(ca.cert)),
+      supportedProtocols: const ['http/1.1'],
+    );
+    final request = utf8.encode(
+      'GET /generate_204 HTTP/1.1\r\n'
+      'Host: www.google.com\r\n'
+      'Connection: close\r\n'
+      '\r\n',
+    );
+    var written = 0;
+    while (written < request.length) {
+      final n = tls.write(request.sublist(written));
+      if (n > 0) {
+        written += n;
+      } else {
+        await tls.firstWhere((e) => e == RawSocketEvent.write)
+            .timeout(const Duration(seconds: 5));
+      }
+    }
+    final status = Completer<String>();
+    late final StreamSubscription<RawSocketEvent> tlsEvents;
+    tlsEvents = tls.listen((event) {
+      if (event != RawSocketEvent.read || status.isCompleted) return;
+      final text = utf8.decode(tls.read()!, allowMalformed: true);
+      if (text.startsWith('HTTP/')) {
+        status.complete(text.split('\r\n').first);
+        tlsEvents.cancel();
+      }
+    });
+    final statusLine = await status.future.timeout(const Duration(seconds: 20));
+    expect(
+      statusLine,
+      contains(' 204'),
+      reason: "the browser path (IP destination + SNI) opens MITM'd pages: "
+          'the decrypt-stage rules must route by IP, not only by name',
+    );
+    tls.close();
+
 
     // The browser's DNS queries arrive as UDP:53 packets (from the TUN in VPN mode;
     // the same port-53 rule, reached here through a SOCKS5 UDP associate). The core's

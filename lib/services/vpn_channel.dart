@@ -289,6 +289,24 @@ class VpnChannel {
     }
   }
 
+  /// The device's Private DNS state. A strict hostname dies under Domain
+  /// Fronting (its DoT leaves direct) and takes the whole device's resolution
+  /// with it — while the app's own probes never touch the device resolver, so
+  /// everything stays green. Windows has no such setting.
+  static Future<({bool active, String? serverName})> privateDns() async {
+    if (_isWindows) return (active: false, serverName: null);
+    try {
+      final answer =
+          await _methods.invokeMethod<Map<Object?, Object?>>('privateDns');
+      return (
+        active: answer?['active'] == true,
+        serverName: answer?['serverName'] as String?,
+      );
+    } on PlatformException {
+      return (active: false, serverName: null);
+    }
+  }
+
   static Future<void> saveMitmCa(MitmCa ca) async {
     if (_isWindows) return WindowsVpnChannel.saveMitmCa(ca);
     return _methods.invokeMethod('saveMitmCa', {'cert': ca.cert, 'key': ca.key});

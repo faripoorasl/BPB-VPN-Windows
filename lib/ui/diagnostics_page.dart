@@ -7,6 +7,7 @@ import '../services/diag_report.dart';
 import '../services/vpn_channel.dart';
 import '../services/windows/windows_vpn.dart';
 import '../services/xray_config.dart';
+import '../models/settings.dart';
 import '../state/app_state.dart';
 import 'prefs.dart';
 
@@ -42,6 +43,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     });
     try {
       await _probeDns();
+      await _probePrivateDns();
       await _probeCa();
       await _probeBaseline();
       await _probeWorker();
@@ -350,6 +352,33 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
     );
   }
 
+  /// The device's Private DNS setting: a strict hostname is invisible to the
+  /// app's probes (they never touch the device resolver) yet it decides whether
+  /// the BROWSER resolves at all — under Domain Fronting its DoT leaves direct
+  /// and dies, taking the device's resolution with it.
+  Future<void> _probePrivateDns() async {
+    const section = 'DNS';
+    final state = AppScope.read(context);
+    final dns = await VpnChannel.privateDns();
+    final strict = dns.serverName;
+    if (strict == null || strict.isEmpty) return; // off or automatic
+    final fronted = state.isConnected &&
+        state.mode == ConnectionMode.serverless &&
+        state.serverlessMode == ServerlessMode.domainFronting;
+    _add(
+      section,
+      DiagRecord(
+        false,
+        'Private DNS (strict) is set to "$strict" — under Domain Fronting its '
+        'DoT leaves the device direct and dies, so the whole device loses '
+        'resolution: pages fail while these probes stay green (they never '
+        'touch the device resolver). Set Private DNS to Automatic or Off '
+        'while using Domain Fronting.',
+        info: !fronted,
+      ),
+    );
+  }
+
   /// The Domain Fronting certificate: the one chain element the browser itself
   /// must accept, and the whole story behind "pings but pages stay closed" —
   /// so it gets its own section, verdicted even while disconnected.
@@ -405,6 +434,51 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       );
       return;
     }
+    // Per-app rules decide whether the browser even enters the tunnel: a
+    // browser that is excluded (or missing from an include list) bypasses it
+    // and rides the direct network, failing exactly while the probes — which
+    // ride the local proxy — stay green.
+    final perApp = state.device.perAppMode;
+    final apps = state.device.perAppApps;
+    if (perApp != PerAppMode.off) {
+      const browsers = [
+        'com.android.chrome',
+        'com.chrome.beta',
+        'com.chrome.dev',
+        'org.mozilla.firefox',
+        'com.opera.browser',
+        'com.opera.mini.native',
+        'com.microsoft.emmx',
+        'com.sec.android.app.sbrowser',
+        'com.brave.browser',
+        'com.vivaldi.browser',
+      ];
+      final involved = apps.where(browsers.contains).toList();
+      final browserRides = perApp == PerAppMode.exclude
+          ? involved.isEmpty
+          : involved.isNotEmpty;
+      _add(
+        'Tunnel (while connected)',
+        DiagRecord(
+          browserRides,
+          perApp == PerAppMode.exclude
+              ? (browserRides
+                  ? "Per-app rules (exclude mode) don't touch a known browser "
+                      '— the browser rides the tunnel.'
+                  : 'A known browser is EXCLUDED by the per-app rules — it '
+                      'bypasses the tunnel and rides the direct network, so '
+                      'its pages fail while these probes stay green.')
+              : (browserRides
+                  ? 'Per-app rules (include mode) include a known browser — '
+                      'it rides the tunnel.'
+                  : 'Per-app rules (include mode) include NO known browser — '
+                      'every browser bypasses the tunnel and rides the direct '
+                      'network, so pages fail while these probes stay green. '
+                      'Add your browser to the include list, or turn the '
+                      'rules off.'),
+        ),
+      );
+    }
     if (state.device.lanAuth != null) {
       _add(
         section,
@@ -438,14 +512,26 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       caCertPem: ca,
     );
     if (mitm.ok && mitm.httpStatus == 204) {
+      // The probe trusts the CA in-process; the DEVICE's trust store is what
+      // the browser consults. A green 204 with an uninstalled CA is exactly
+      // the "pings but pages stay closed" state — say so loudly.
+      final trusted = await VpnChannel.mitmCaInstalled();
       _add(
         section,
-        const DiagRecord(
-          true,
-          "MITM'd HTTPS through the tunnel -> HTTP 204 with the app's CA "
-          'trusted — the chain a browser rides works end to end. If pages '
-          "still don't open: the browser doesn't trust the certificate "
-          '(install it — see the status card) or uses its own secure DNS.',
+        DiagRecord(
+          trusted,
+          trusted
+              ? "MITM'd HTTPS through the tunnel -> HTTP 204 with the app's CA "
+                  'trusted — the chain a browser rides works end to end. If '
+                  "pages still don't open, the browser itself (e.g. Firefox) "
+                  'or its secure DNS is the remaining suspect.'
+              : "MITM'd HTTPS through the tunnel -> HTTP 204 — but the DEVICE "
+                  'does not trust the certificate: this probe trusts it '
+                  'in-process, your browser does not. Every MITM\'d page '
+                  '(Google, Meta, Fastly-hosted) fails TLS in the browser '
+                  'exactly like the pages you see failing. Install the CA '
+                  'from the status card (Android Settings → install as a CA '
+                  'certificate), then re-run these tests.',
         ),
       );
     } else if (mitm.error != null && mitm.error!.contains('Handshake')) {

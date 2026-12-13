@@ -1087,6 +1087,7 @@ void main() {
             'tls-repack-google',
             'tls-repack-fastly',
             'tls-repack-meta',
+            'tls-repack-frommitm-try',
             'dns-out',
             'dns-out-exit',
             'direct',
@@ -1123,7 +1124,7 @@ void main() {
             )
             .toList();
         expect(redirects, hasLength(3));
-        expect(decrypted, hasLength(7));
+        expect(decrypted, hasLength(10));
         expect(rules, [
           {
             'inboundTag': ['$exit-in'],

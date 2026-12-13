@@ -8,6 +8,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -304,6 +305,17 @@ class MainActivity : FlutterActivity() {
                 )
             }
             "installedApps" -> runInBackground(result) { installedApps() }
+            "privateDns" -> runInBackground(result) {
+                val connectivity = getSystemService(ConnectivityManager::class.java)
+                val link = connectivity.getLinkProperties(connectivity.activeNetwork)
+                mapOf(
+                    // privateDnsServerName is non-null only in the strict mode, where
+                    // resolution dies if that host is unreachable — with Domain
+                    // Fronting its DoT leaves direct and cannot be carried.
+                    "active" to (link?.isPrivateDnsActive ?: false),
+                    "serverName" to link?.privateDnsServerName,
+                )
+            }
             "mitmCaExists" -> runInBackground(result) { MitmCa.exists(this) }
             "readMitmCa" -> runInBackground(result) { MitmCa.readCert(this) }
             "mitmCaInstalled" -> runInBackground(result) { MitmCa.isTrusted(this) }

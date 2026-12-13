@@ -1,6 +1,10 @@
 /// Modified patterniha's MITM-DomainFronting Xray config, as published
-/// (https://github.com/patterniha/MITM-DomainFronting, Xray-config/MITM-DomainFronting.json,
+/// (https://github.com/patterniha/MITM-DomainFronting, Subscription/MITM-DomainFronting.json,
 /// GPL-3.0), adapted for the app's exit routing, DNS, certificate files and traffic stats.
+/// The decrypt-stage rules keep the original's IP selectors (geoip:google / facebook /
+/// fastly) and its tls-repack-frommitm-try fallback instead of a bare block: a browser
+/// reaches the decrypt inbounds with an IP destination (only the ClientHello's SNI names
+/// the site), so domain-only repack rules would miss it and block the page.
 /// XrayConfigBuilder supplies the app's inbounds and, when selected, the exit.
 const domainFronting = r'''
 {
@@ -252,6 +256,30 @@ const domainFronting = r'''
           }
         }
       }
+    },
+    {
+      "tag": "tls-repack-frommitm-try",
+      "protocol": "direct",
+      "streamSettings": {
+        "security": "tls",
+        "tlsSettings": {
+          "serverName": "fromMitM",
+          "verifyPeerCertByName": "fromMitM",
+          "alpn": [
+            "fromMitM"
+          ],
+          "fingerprint": "chrome"
+        },
+        "sockopt": {
+          "domainStrategy": "ForceIP",
+          "happyEyeballs": {
+            "tryDelayMs": 300,
+            "prioritizeIPv6": false,
+            "interleave": 2,
+            "maxConcurrentTry": 20
+          }
+        }
+      }
     }
   ],
   "routing": {
@@ -291,7 +319,16 @@ const domainFronting = r'''
         "inboundTag": [
           "tls-decrypt-h11"
         ],
-        "outboundTag": "block"
+        "ip": [
+          "geoip:google"
+        ],
+        "outboundTag": "tls-repack-google"
+      },
+      {
+        "inboundTag": [
+          "tls-decrypt-h11"
+        ],
+        "outboundTag": "tls-repack-frommitm-try"
       },
       {
         "inboundTag": [
@@ -336,7 +373,25 @@ const domainFronting = r'''
         "inboundTag": [
           "tls-decrypt-h211"
         ],
-        "outboundTag": "block"
+        "ip": [
+          "geoip:google"
+        ],
+        "outboundTag": "tls-repack-google"
+      },
+      {
+        "inboundTag": [
+          "tls-decrypt-h211"
+        ],
+        "ip": [
+          "geoip:facebook"
+        ],
+        "outboundTag": "tls-repack-meta"
+      },
+      {
+        "inboundTag": [
+          "tls-decrypt-h211"
+        ],
+        "outboundTag": "tls-repack-frommitm-try"
       },
       {
         "inboundTag": [],
