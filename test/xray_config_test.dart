@@ -1029,6 +1029,8 @@ void main() {
       expect(c['policy']['system'], {
         'statsOutboundUplink': true,
         'statsOutboundDownlink': true,
+        'statsInboundUplink': true,
+        'statsInboundDownlink': true,
       });
       expect(c['stats'], isEmpty);
       dump('serverless_domain_fronting', c);

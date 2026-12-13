@@ -36,9 +36,17 @@ object TrafficMeter {
     var total = Sample()
         private set
 
+    /** Bytes other apps' traffic entered the TUN with (the tun inbound), since connecting. */
+    data class TunSample(val up: Long = 0, val down: Long = 0)
+
+    @Volatile
+    var tunTotal = TunSample()
+        private set
+
     fun reset() {
         rate = Sample()
         total = Sample()
+        tunTotal = TunSample()
     }
 
     /** Reads (and thereby resets) Xray's counters; call once per second while connected. */
@@ -48,29 +56,30 @@ object TrafficMeter {
         } catch (e: Exception) {
             return
         }
+        val inbound = try {
+            CoreManager.controller.inboundTraffic()
+        } catch (e: Exception) {
+            ""
+        }
         var proxyUp = 0L
         var proxyDown = 0L
         var directUp = 0L
         var directDown = 0L
-        // "tag,uplink|downlink,bytes;..."
-        for (entry in raw.split(';')) {
-            val parts = entry.split(',')
-            if (parts.size != 3 || parts[0] in IGNORED || parts[0].startsWith("chain-") || parts[0].startsWith("redirect-out-")) continue
-            val bytes = parts[2].toLongOrNull() ?: continue
-            val up = when (parts[1]) {
-                "uplink" -> true
-                "downlink" -> false
-                else -> continue
-            }
-            if (parts[0] == "direct") {
-                if (up) directUp += bytes else directDown += bytes
+        for ((tag, bytes) in parseCounters(raw)) {
+            val (up, down) = bytes
+            if (tag in IGNORED || tag.startsWith("chain-") || tag.startsWith("redirect-out-")) continue
+            if (tag == "direct") {
+                directUp += up
+                directDown += down
             } else {
-                if (up) proxyUp += bytes else proxyDown += bytes
+                proxyUp += up
+                proxyDown += down
             }
         }
         val sample = Sample(proxyUp, proxyDown, directUp, directDown)
         rate = sample
         total += sample
+        tunTotal += parseCounters(inbound)["tun"]?.let { (up, down) -> TunSample(up, down) } ?: TunSample()
     }
 
     /** 1536 → "1.5 KB", like the app's formatBytes. */
@@ -80,4 +89,27 @@ object TrafficMeter {
         bytes < 1024L * 1024 * 1024 -> String.format(Locale.US, "%.1f MB", bytes / 1024.0 / 1024)
         else -> String.format(Locale.US, "%.2f GB", bytes / 1024.0 / 1024 / 1024)
     }
+}
+
+/** "tag,uplink|downlink,bytes;..." → tag to (uplink, downlink) bytes; skips junk entries. */
+internal fun parseCounters(raw: String): Map<String, Pair<Long, Long>> {
+    val out = mutableMapOf<String, Pair<Long, Long>>()
+    for (entry in raw.split(';')) {
+        val parts = entry.split(',')
+        if (parts.size != 3) continue
+        val bytes = parts[2].toLongOrNull() ?: continue
+        if (bytes <= 0) continue
+        val up = when (parts[1]) {
+            "uplink" -> true
+            "downlink" -> false
+            else -> continue
+        }
+        val previous = out[parts[0]] ?: (0L to 0L)
+        out[parts[0]] = if (up) {
+            previous.first + bytes to previous.second
+        } else {
+            previous.first to previous.second + bytes
+        }
+    }
+    return out
 }

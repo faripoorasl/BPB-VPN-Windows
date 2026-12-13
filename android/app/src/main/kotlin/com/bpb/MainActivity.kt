@@ -304,6 +304,17 @@ class MainActivity : FlutterActivity() {
                     ),
                 )
             }
+            "tunTraffic" -> result.success(
+                // The Diagnostics page's TUN row: bytes other apps' traffic entered the tunnel
+                // with. Only other apps' traffic is in here (the app itself is excluded), so a
+                // total that never moves means the TUN side is dead or per-app rules keep
+                // every app out.
+                if (CoreManager.state != CoreManager.State.CONNECTED) null
+                else mapOf(
+                    "upTotal" to TrafficMeter.tunTotal.up,
+                    "downTotal" to TrafficMeter.tunTotal.down,
+                ),
+            )
             "installedApps" -> runInBackground(result) { installedApps() }
             "privateDns" -> runInBackground(result) {
                 val connectivity = getSystemService(ConnectivityManager::class.java)

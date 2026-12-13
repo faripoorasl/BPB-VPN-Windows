@@ -135,6 +135,8 @@ void main() {
         'system': {
           'statsOutboundUplink': true,
           'statsOutboundDownlink': true,
+          'statsInboundUplink': true,
+          'statsInboundDownlink': true,
         },
       },
       'stats': <String, dynamic>{},

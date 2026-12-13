@@ -50,6 +50,7 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       await _probeMasque();
       await _probeWarp();
       await _probeTunnel();
+      await _probeTun();
     } finally {
       if (mounted) {
         setState(() => _running = false);
@@ -434,50 +435,65 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
       );
       return;
     }
-    // Per-app rules decide whether the browser even enters the tunnel: a
-    // browser that is excluded (or missing from an include list) bypasses it
-    // and rides the direct network, failing exactly while the probes — which
-    // ride the local proxy — stay green.
+    // Per-app rules decide whether an app even enters the tunnel: an app that
+    // is excluded (or missing from an include list) bypasses it and rides the
+    // direct network, failing exactly while the probes — which ride the local
+    // proxy — stay green. Browsers and the big messengers are watched by name
+    // because they are what "no app works" reports are about.
     final perApp = state.device.perAppMode;
     final apps = state.device.perAppApps;
     if (perApp != PerAppMode.off) {
-      const browsers = [
-        'com.android.chrome',
-        'com.chrome.beta',
-        'com.chrome.dev',
-        'org.mozilla.firefox',
-        'com.opera.browser',
-        'com.opera.mini.native',
-        'com.microsoft.emmx',
-        'com.sec.android.app.sbrowser',
-        'com.brave.browser',
-        'com.vivaldi.browser',
-      ];
-      final involved = apps.where(browsers.contains).toList();
-      final browserRides = perApp == PerAppMode.exclude
-          ? involved.isEmpty
-          : involved.isNotEmpty;
-      _add(
-        'Tunnel (while connected)',
-        DiagRecord(
-          browserRides,
-          perApp == PerAppMode.exclude
-              ? (browserRides
-                  ? "Per-app rules (exclude mode) don't touch a known browser "
-                      '— the browser rides the tunnel.'
-                  : 'A known browser is EXCLUDED by the per-app rules — it '
-                      'bypasses the tunnel and rides the direct network, so '
-                      'its pages fail while these probes stay green.')
-              : (browserRides
-                  ? 'Per-app rules (include mode) include a known browser — '
-                      'it rides the tunnel.'
-                  : 'Per-app rules (include mode) include NO known browser — '
-                      'every browser bypasses the tunnel and rides the direct '
-                      'network, so pages fail while these probes stay green. '
-                      'Add your browser to the include list, or turn the '
-                      'rules off.'),
-        ),
-      );
+      const watched = {
+        'Browsers': [
+          'com.android.chrome',
+          'com.chrome.beta',
+          'com.chrome.dev',
+          'org.mozilla.firefox',
+          'com.opera.browser',
+          'com.opera.mini.native',
+          'com.microsoft.emmx',
+          'com.sec.android.app.sbrowser',
+          'com.brave.browser',
+          'com.vivaldi.browser',
+        ],
+        'Messengers & media (YouTube, Instagram, WhatsApp, Telegram)': [
+          'com.google.android.youtube',
+          'com.instagram.android',
+          'com.whatsapp',
+          'com.whatsapp.w4b',
+          'org.telegram.messenger',
+          'org.telegram.plus',
+          'org.thunderdog.duelle',
+        ],
+      };
+      watched.forEach((group, packages) {
+        // Exclude mode: listed apps bypass the tunnel; include mode: only the
+        // listed apps enter it, so unlisted ones bypass.
+        final cutOff = perApp == PerAppMode.exclude
+            ? packages.where(apps.contains).toList()
+            : packages.where((p) => !apps.contains(p)).toList();
+        _add(
+          'Tunnel (while connected)',
+          DiagRecord(
+            cutOff.isEmpty,
+            perApp == PerAppMode.exclude
+                ? (cutOff.isEmpty
+                    ? '$group: none of them is on the exclude list — they ride '
+                        'the tunnel.'
+                    : '$group EXCLUDED by the per-app rules: ${cutOff.join(", ")} '
+                        '— they bypass the tunnel and ride the direct network, '
+                        'so they fail while these probes stay green. Remove '
+                        'them from the list or turn the rules off.')
+                : (cutOff.isEmpty
+                    ? '$group: all of them are in the include list — they ride '
+                        'the tunnel.'
+                    : '$group NOT in the include list: ${cutOff.join(", ")} — '
+                        'they bypass the tunnel and ride the direct network, '
+                        'so they fail while these probes stay green. Add them '
+                        'to the list or turn the rules off.'),
+          ),
+        );
+      });
     }
     if (state.device.lanAuth != null) {
       _add(
@@ -552,6 +568,79 @@ class _DiagnosticsPageState extends State<DiagnosticsPage> {
           "MITM'd HTTPS through the tunnel FAILED: ${mitm.error ?? 'no answer'} "
           '— with the plain row green, this is the Domain Fronting chain; send '
           'the report.',
+        ),
+      );
+    }
+  }
+
+  /// While connected: the tun inbound's counters are the only on-device
+  /// evidence that other apps' traffic actually enters the tunnel — every
+  /// probe above rides the app's own local proxy and never touches the TUN.
+  /// The system itself keeps the counter moving (its connectivity checks and
+  /// DNS go through the VPN), so a counter that doesn't move over the window
+  /// means the TUN side is dead: apps fail while every probe stays green.
+  Future<void> _probeTun() async {
+    const section = 'TUN (while connected)';
+    final state = AppScope.read(context);
+    if (!state.isConnected) {
+      _add(
+        section,
+        const DiagRecord(
+          false,
+          'Connect first — this row reads the tun inbound\'s traffic counters '
+          "over a few seconds: the proof that other apps' traffic enters the "
+          'tunnel at all.',
+          info: true,
+        ),
+      );
+      return;
+    }
+    if (state.proxyMode) {
+      _add(
+        section,
+        const DiagRecord(
+          false,
+          'Proxy mode has no VPN device — there is no tun inbound to watch.',
+          info: true,
+        ),
+      );
+      return;
+    }
+    final first = await VpnChannel.tunTraffic();
+    if (first == null) {
+      _add(
+        section,
+        const DiagRecord(
+          false,
+          'The tun counters are not available here (they are Android '
+          'evidence; on Windows the service protocol doesn\'t carry them).',
+          info: true,
+        ),
+      );
+      return;
+    }
+    await Future<void>.delayed(const Duration(seconds: 5));
+    final second = await VpnChannel.tunTraffic();
+    if (second == null) return; // disconnected mid-probe
+    final delta = second.upTotal + second.downTotal - first.upTotal - first.downTotal;
+    if (delta > 0) {
+      _add(
+        section,
+        DiagRecord(
+          true,
+          "Apps' traffic entered the tunnel (${(delta / 1024).round()} KB in "
+          '5 s) — the TUN side works, so a page failure is not the tunnel.',
+        ),
+      );
+    } else {
+      _add(
+        section,
+        const DiagRecord(
+          false,
+          'NO traffic from apps entered the tunnel in 5 s — the TUN side is '
+          'dead (the core did not take the VPN device) or the per-app rules '
+          'keep every app out. Apps fail while every probe above stays green. '
+          'Check the per-app rows above and the core log; send the report.',
         ),
       );
     }

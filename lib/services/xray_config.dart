@@ -1088,10 +1088,13 @@ class XrayConfigBuilder {
     });
   }
 
-  /// Per-outbound traffic counters, read by the app (TrafficMeter.kt).
+  /// Per-outbound and per-inbound traffic counters, read by the app (TrafficMeter.kt and the
+  /// Diagnostics page's TUN row: inbound counters prove other apps' traffic enters the tunnel).
   static const _statsPolicy = {
     'statsOutboundUplink': true,
     'statsOutboundDownlink': true,
+    'statsInboundUplink': true,
+    'statsInboundDownlink': true,
   };
 
   /// The VPN device (not in proxy mode) and the local SOCKS/HTTP proxy.

@@ -460,7 +460,9 @@ const domainFronting = r'''
     },
     "system": {
       "statsOutboundUplink": true,
-      "statsOutboundDownlink": true
+      "statsOutboundDownlink": true,
+      "statsInboundUplink": true,
+      "statsInboundDownlink": true
     }
   },
   "stats": {}

@@ -415,6 +415,16 @@ class VpnChannel {
     );
   }
 
+  /// Bytes other apps' traffic entered the TUN with (the tun inbound's counters), since
+  /// connecting. Null when not connected, or on Windows, whose service protocol doesn't
+  /// carry the inbound counters (the TUN row is Android evidence).
+  static Future<({int upTotal, int downTotal})?> tunTraffic() async {
+    if (_isWindows) return null;
+    final m = await _methods.invokeMapMethod<String, int>('tunTraffic');
+    if (m == null) return null;
+    return (upTotal: m['upTotal'] ?? 0, downTotal: m['downTotal'] ?? 0);
+  }
+
   static Future<List<InstalledApp>> installedApps() async {
     if (_isWindows) return WindowsVpnChannel.installedApps();
     final list =

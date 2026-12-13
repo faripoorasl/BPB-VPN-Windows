@@ -148,7 +148,12 @@ void main() {
       },
       'policy': {
         'levels': {'0': {'handshake': 4}},
-        'system': {'statsOutboundUplink': true, 'statsOutboundDownlink': true},
+        'system': {
+          'statsOutboundUplink': true,
+          'statsOutboundDownlink': true,
+          'statsInboundUplink': true,
+          'statsInboundDownlink': true,
+        },
       },
       'stats': <String, dynamic>{},
     });

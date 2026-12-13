@@ -434,6 +434,20 @@ func (c *Controller) SSHHostKey() string {
 // OutboundTraffic reads and resets the outbound traffic counters (the config's policy turns
 // them on): "tag,uplink|downlink,bytes;" for each counter above 0.
 func (c *Controller) OutboundTraffic() string {
+	return c.traffic("outbound")
+}
+
+// InboundTraffic reads and resets the inbound traffic counters (the config's policy turns
+// them on), in the same shape. The app watches the tun inbound's numbers: only other apps'
+// traffic enters the tunnel (the app itself is excluded), so a tun counter that stays at
+// zero while connected means no app's traffic reaches the core at all.
+func (c *Controller) InboundTraffic() string {
+	return c.traffic("inbound")
+}
+
+// traffic reads and resets the uplink/downlink counters whose name starts with kind
+// ("inbound" or "outbound"): "tag,uplink|downlink,bytes;" for each counter above 0.
+func (c *Controller) traffic(kind string) string {
 	c.mu.Lock()
 	manager := c.stats
 	c.mu.Unlock()
@@ -444,7 +458,7 @@ func (c *Controller) OutboundTraffic() string {
 	manager.VisitCounters(func(name string, counter stats.Counter) bool {
 		// outbound>>>tag>>>traffic>>>uplink
 		parts := strings.Split(name, ">>>")
-		if len(parts) != 4 || parts[0] != "outbound" || parts[2] != "traffic" {
+		if len(parts) != 4 || parts[0] != kind || parts[2] != "traffic" {
 			return true
 		}
 		if bytes := counter.Set(0); bytes > 0 {
