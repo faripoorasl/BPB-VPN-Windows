@@ -37,7 +37,9 @@ object TrafficMeter {
         private set
 
     /** Bytes other apps' traffic entered the TUN with (the tun inbound), since connecting. */
-    data class TunSample(val up: Long = 0, val down: Long = 0)
+    data class TunSample(val up: Long = 0, val down: Long = 0) {
+        operator fun plus(o: TunSample) = TunSample(up + o.up, down + o.down)
+    }
 
     @Volatile
     var tunTotal = TunSample()
